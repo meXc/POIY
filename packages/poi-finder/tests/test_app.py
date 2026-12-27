@@ -1,0 +1,346 @@
+"""Headless smoke test of the Tkinter app against the example fixture."""
+
+import csv
+import shutil
+from types import SimpleNamespace
+
+import pytest
+
+tk = pytest.importorskip("tkinter")
+
+from pathlib import Path
+
+from poi_core.localization import clear_localization_cache, default_localization_path
+from poi_finder.app import (
+    DISABLED_MESSAGE,
+    PROMPT_MESSAGE,
+    PoiFinderApp,
+    main,
+    resolve_localization_path,
+)
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "example" / "SavesLocal"
+FIXTURE_LOCALIZATION = Path(__file__).resolve().parents[3] / "example" / "Localization.csv"
+CSV_FIXTURE = "Key,File,Type,UsedInMainMenu,NoTranslate,KeepLoaded,english\narmy_camp_07,POI,POIName,,x,x,Army Camp\n"
+
+
+@pytest.fixture(scope="module")
+def root():
+    try:
+        r = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display available for Tkinter")
+    r.withdraw()
+    yield r
+    r.destroy()
+
+
+@pytest.fixture()
+def app(root):
+    instance = PoiFinderApp(root, FIXTURE_ROOT)
+    yield instance, root
+
+
+def test_server_listed_with_address(app):
+    app_instance, root = app
+    children = app_instance.server_list.get_children()
+    assert len(children) == 1
+    label = app_instance.server_list.item(children[0], "values")[0]
+    assert "2026_06_29" in label
+    assert "157.90.181.56:26928" in label
+
+
+def test_select_server_shows_count(app):
+    app_instance, root = app
+    app_instance.server_list.selection_set(app_instance.server_list.get_children()[0])
+    app_instance.on_server_select()
+    assert app_instance.index is not None
+    text = app_instance.count_label.cget("text")
+    assert text.startswith(f"{len(app_instance.index.records)} POIs")
+
+
+def test_search_copy_and_export(app):
+    app_instance, root = app
+    app_instance.server_list.selection_set(app_instance.server_list.get_children()[0])
+    app_instance.on_server_select()
+
+    app_instance.search_var.set("army")
+    assert any(r.name == "army_camp_07" for r in app_instance.filtered)
+
+    for category, var in app_instance.category_vars.items():
+        var.set(category == "city")
+    app_instance.search_var.set("ham")
+    assert [r.name for r in app_instance.filtered] == ["Hamburg"]
+
+    app_instance.category_vars["prefab"].set(True)
+    app_instance.search_var.set("army_camp_07")
+    row = next(
+        i for i, r in enumerate(app_instance.filtered) if (r.x, r.y, r.z) == (3177.0, 31.0, 3648.0)
+    )
+    app_instance.results.selection_set(str(row))
+    app_instance.copy_selected()
+    assert root.clipboard_get() == "3177,31,3648"
+
+    out = Path("tmp_export.csv")
+    app_instance.export_to_path(out)
+    rows = list(csv.reader(out.read_text(encoding="utf-8").splitlines()))
+    assert rows[0] == ["name", "category", "x", "y", "z"]
+    assert any(r[0] == "army_camp_07" for r in rows[1:])
+    out.unlink()
+
+
+def test_export_empty_results(tmp_path):
+    root = tk.Tk()
+    root.withdraw()
+    app_instance = PoiFinderApp(root, tmp_path)
+    try:
+        with pytest.raises(ValueError, match="Nothing to export"):
+            app_instance.export_to_path(tmp_path / "out.csv")
+    finally:
+        root.destroy()
+    assert not (tmp_path / "out.csv").exists()
+
+
+def test_empty_root_message(app):
+    app_instance, root = app
+    app_instance.set_saves_root(Path(app_instance.root_path.parent) / "nothing-here")
+    assert "No servers found" in app_instance.count_label.cget("text")
+    assert app_instance.server_list.get_children() == ()
+
+
+def test_default_found_skips_prompt(tmp_path, monkeypatch):
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    steam = tmp_path / "Steam" / "steamapps" / "common" / "7 Days To Die" / "Data" / "Config"
+    steam.mkdir(parents=True)
+    default_csv = steam / "Localization.csv"
+    default_csv.write_text(CSV_FIXTURE, encoding="utf-8")
+    asked = []
+    path = resolve_localization_path(
+        default_localization_path(),
+        lambda message: asked.append(message) and "",
+        lambda message: None,
+    )
+    assert path == default_csv
+    assert asked == []
+
+
+def test_user_selects_path_when_default_missing(tmp_path):
+    picked = tmp_path / "Localization.csv"
+    picked.write_text(CSV_FIXTURE, encoding="utf-8")
+    asked = []
+    path = resolve_localization_path(
+        tmp_path / "missing.csv",
+        lambda message: (asked.append(message), picked)[1],
+        lambda message: None,
+    )
+    assert path == picked
+    assert asked == [PROMPT_MESSAGE]
+
+
+def test_cancel_shows_disabled_message(tmp_path):
+    notified = []
+    path = resolve_localization_path(
+        tmp_path / "missing.csv",
+        lambda message: "",
+        lambda message: notified.append(message),
+    )
+    assert path is None
+    assert notified == [DISABLED_MESSAGE]
+
+
+def test_directory_selection_resolves_subpath(tmp_path):
+    inner = tmp_path / "Data" / "Config"
+    inner.mkdir(parents=True)
+    inner_csv = inner / "Localization.csv"
+    inner_csv.write_text(CSV_FIXTURE, encoding="utf-8")
+    path = resolve_localization_path(
+        tmp_path / "missing.csv",
+        lambda message: tmp_path,
+        lambda message: None,
+    )
+    assert path == inner_csv
+
+
+def _localized_app(root):
+    return PoiFinderApp(root, FIXTURE_ROOT, FIXTURE_LOCALIZATION)
+
+
+def test_localized_search_and_display(root):
+    clear_localization_cache()
+    instance = _localized_app(root)
+    instance.server_list.selection_set(instance.server_list.get_children()[0])
+    instance.on_server_select()
+    assert instance.localization is not None
+    instance.search_var.set("camp")
+    assert any(r.name == "army_camp_07" for r in instance.filtered)
+    rows = [instance.results.item(iid, "values") for iid in instance.results.get_children()]
+    assert any(row[1] == "Fort Rush" for row in rows)
+    clear_localization_cache()
+
+
+def test_disabled_localization_keeps_raw_search(root):
+    instance = PoiFinderApp(root, FIXTURE_ROOT)
+    assert instance.localization is None
+    instance.server_list.selection_set(instance.server_list.get_children()[0])
+    instance.on_server_select()
+    instance.search_var.set("army_camp_07")
+    assert any(r.name == "army_camp_07" for r in instance.filtered)
+    instance.search_var.set("camp")
+    assert any(r.name == "army_camp_07" for r in instance.filtered)
+    assert all("camp" in r.name.lower() for r in instance.filtered)
+
+
+def test_cli_accepts_localization_flag(capsys):
+    code = main(
+        ["--root", str(FIXTURE_ROOT), "--list", "--localization", str(FIXTURE_LOCALIZATION)]
+    )
+    assert code == 0
+    assert "2026_06_29" in capsys.readouterr().out
+
+
+FIXTURE_SERVER = FIXTURE_ROOT / "91E3E5D969F86844BDFB8BFC950A350E"
+PREFABS_FIXTURE = '<prefabs><decoration name="test_poi" position="100,0,100" /></prefabs>'
+
+
+def _select_first_server(app_instance):
+    app_instance.server_list.selection_set(app_instance.server_list.get_children()[0])
+    app_instance.on_server_select()
+
+
+def _tmp_server(tmp_path, with_biomes=False, with_map_info=True):
+    world = (tmp_path / "server1" / "World")
+    world.mkdir(parents=True)
+    (world / "prefabs.xml").write_text(PREFABS_FIXTURE, encoding="utf-8")
+    if with_biomes:
+        shutil.copy(FIXTURE_SERVER / "World" / "biomes.png", world / "biomes.png")
+    if with_map_info:
+        shutil.copy(FIXTURE_SERVER / "World" / "map_info.xml", world / "map_info.xml")
+    return tmp_path
+
+
+def test_map_shown_for_fixture_server(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    assert app_instance.map_panel.image is not None
+    assert app_instance.map_panel.size == (10240.0, 10240.0)
+    assert app_instance.map_panel.canvas.find_withtag("map")
+    assert app_instance.map_panel.status.cget("text") == ""
+
+
+def test_checkbox_toggle_and_multi_select(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    records = list(app_instance.filtered)
+    assert len(records) >= 2
+    app_instance.toggle_check(records[0])
+    app_instance.toggle_check(records[1])
+    assert len(app_instance.checked) == 2
+    assert app_instance.results.item("0", "values")[0] == "☑"
+    assert app_instance.results.item("1", "values")[0] == "☑"
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
+    app_instance.toggle_check(records[0])
+    assert records[0] not in app_instance.checked
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+
+
+def test_copy_still_works_with_checkbox_column(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army_camp_07")
+    row = next(
+        i for i, r in enumerate(app_instance.filtered) if (r.x, r.y, r.z) == (3177.0, 31.0, 3648.0)
+    )
+    app_instance.results.selection_set(str(row))
+    app_instance.copy_selected()
+    assert root.clipboard_get() == "3177,31,3648"
+
+
+def test_search_narrowing_drops_checked(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    record = next(r for r in app_instance.filtered if r.name == "army_camp_07")
+    app_instance.toggle_check(record)
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    app_instance.search_var.set("ham")
+    assert record not in app_instance.filtered
+    assert record not in app_instance.checked
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+    app_instance.search_var.set("camp")
+    assert record in app_instance.filtered
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_clear_all_checks(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    app_instance.toggle_check(app_instance.filtered[0])
+    app_instance.toggle_check(app_instance.filtered[1])
+    app_instance.clear_all_checks()
+    assert app_instance.checked == set()
+    rows = [app_instance.results.item(iid, "values") for iid in app_instance.results.get_children()]
+    assert all(row[0] == "☐" for row in rows)
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_missing_biomes_shows_message(tmp_path, root):
+    root_dir = _tmp_server(tmp_path, with_biomes=False)
+    app_instance = PoiFinderApp(root, root_dir)
+    _select_first_server(app_instance)
+    assert app_instance.map_panel.status.cget("text") == "no map available"
+    assert app_instance.map_panel.image is None
+    assert app_instance.index is not None
+
+
+def test_missing_map_info_no_markers(tmp_path, root):
+    root_dir = _tmp_server(tmp_path, with_biomes=True, with_map_info=False)
+    app_instance = PoiFinderApp(root, root_dir)
+    _select_first_server(app_instance)
+    assert app_instance.map_panel.status.cget("text") == "positions cannot be placed"
+    record = app_instance.filtered[0]
+    app_instance.toggle_check(record)
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_click_on_sel_column_toggles(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    record = app_instance.filtered[0]
+    app_instance.results.identify_column = lambda x: "#sel"
+    app_instance.results.identify_row = lambda y: "0"
+    app_instance.on_checkbox_click(SimpleNamespace(x=10, y=20))
+    assert record in app_instance.checked
+    assert app_instance.results.item("0", "values")[0] == "☑"
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    app_instance.results.identify_column = lambda x: "#1"
+    app_instance.on_checkbox_click(SimpleNamespace(x=10, y=20))
+    assert record not in app_instance.checked
+    assert app_instance.results.item("0", "values")[0] == "☐"
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_click_outside_sel_column_does_not_toggle(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    app_instance.results.identify_column = lambda x: "#2"
+    app_instance.results.identify_row = lambda y: "0"
+    app_instance.on_checkbox_click(SimpleNamespace(x=100, y=20))
+    assert app_instance.checked == set()
+
+
+def test_space_toggles_selected_row(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army")
+    app_instance.results.selection_set("1")
+    app_instance.toggle_selected()
+    assert app_instance.filtered[1] in app_instance.checked
+    assert app_instance.results.item("1", "values")[0] == "☑"
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    app_instance.toggle_selected()
+    assert app_instance.checked == set()
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0

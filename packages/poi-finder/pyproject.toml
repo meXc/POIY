@@ -1,0 +1,16 @@
+[project]
+name = "poi-finder"
+version = "0.1.0"
+description = "Tkinter GUI to look up POIs from 7 Days to Die saves"
+requires-python = ">=3.13"
+dependencies = ["poi-core"]
+
+[project.scripts]
+poi-finder = "poi_finder.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+poi-core = { workspace = true }

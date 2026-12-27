@@ -1,0 +1,55 @@
+# POI Finder
+
+A Tkinter GUI to look up points of interest (POIs) on 7 Days to Die server saves:
+prefab POIs (`prefabs.xml`), city zones (`zones.json`), and spawn points
+(`spawnpoints.xml`), searchable by name, filterable by category, with coordinate
+copy (`x,y,z`, paste-ready for the teleport console command) and CSV export.
+Save data is read-only.
+
+## Workspace layout
+
+uv workspace with two packages:
+
+- `packages/poi-core` — library: server discovery (`hosts.txt`,
+  `RemoteWorldInfo.xml` labels), parsing, per-server cache with file
+  fingerprints, `PoiRecord` model.
+- `packages/poi-finder` — the Tkinter GUI app, depends on `poi-core`.
+
+```
+pyproject.toml          # workspace root: dev group (pytest, black), config
+packages/poi-core/      # library + its tests
+packages/poi-finder/    # GUI app + its tests
+example/SavesLocal/     # example server save fixture
+```
+
+## Install
+
+From the workspace root:
+
+```
+uv sync --all-packages
+```
+
+(`uv sync` alone does not install workspace members in a virtual-root
+workspace, so use `--all-packages`.)
+
+## Run
+
+```
+uv run poi-finder                                  # default root %APPDATA%\7DaysToDie\Saves
+uv run poi-finder --root example/SavesLocal        # browse the example fixture
+uv run poi-finder --root example/SavesLocal --list # print discovered servers and exit
+```
+
+In the app: pick a server, type a name search (case-insensitive substring),
+toggle category checkboxes (prefab/city/spawn), right-click a result row or
+press `Ctrl+C` to copy its `x,y,z` coordinate, and use **Export CSV** to save
+the filtered rows (`name,category,x,y,z`).
+
+## Test and format
+
+```
+uv run pytest            # tests run against the example fixture
+uv run black --check .   # formatting check
+uv run black .           # format
+```

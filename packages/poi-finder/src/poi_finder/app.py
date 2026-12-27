@@ -1,0 +1,307 @@
+"""POI Finder Tkinter application."""
+
+import argparse
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from poi_core.discovery import default_root, scan_servers
+from poi_core.index import build_index
+from poi_core.localization import default_localization_path, load_localization
+from poi_finder.coordinates import format_coord
+from poi_finder.export import write_csv
+from poi_finder.filtering import display_name, filter_records
+from poi_finder.map_view import MapPanel
+
+CATEGORIES = ("prefab", "city", "spawn")
+PROMPT_MESSAGE = "Please select 7D2D config data path"
+DISABLED_MESSAGE = "no path selected, search by localised named disabled"
+CHECKED_GLYPH = "☑"
+UNCHECKED_GLYPH = "☐"
+
+
+def resolve_localization_path(default_path, ask_path, notify) -> Path | None:
+    """Default file when present; else the user-picked path, None on cancel.
+
+    A picked directory resolves to its Data/Config/Localization.csv when present.
+    """
+    if default_path and Path(default_path).is_file():
+        return Path(default_path)
+    chosen = ask_path(PROMPT_MESSAGE)
+    if not chosen:
+        notify(DISABLED_MESSAGE)
+        return None
+    path = Path(chosen)
+    if path.is_dir():
+        candidate = path / "Data" / "Config" / "Localization.csv"
+        if candidate.is_file():
+            return candidate
+    return path
+
+
+class PoiFinderApp:
+    """Main window: server list, search, category filters, results, copy, export."""
+
+    def __init__(
+        self,
+        tk_root: tk.Tk,
+        saves_root: Path | None = None,
+        localization_path: Path | None = None,
+    ):
+        self.tk_root = tk_root
+        self.servers: list = []
+        self.index = None
+        self.filtered: list = []
+        self.localization: dict[str, str] | None = None
+        self.search_var = tk.StringVar()
+        self.category_vars = {c: tk.BooleanVar(value=True) for c in CATEGORIES}
+        self.checked: set = set()
+
+        server_frame = ttk.Frame(tk_root)
+        server_frame.pack(side="left", fill="y", padx=8, pady=8)
+        ttk.Label(server_frame, text="Servers").pack(anchor="w")
+        self.server_list = ttk.Treeview(server_frame, columns=("label",), show="headings")
+        self.server_list.heading("label", text="Server")
+        self.server_list.column("label", width=260)
+        self.server_list.pack(fill="both", expand=True)
+        self.server_list.bind("<<TreeviewSelect>>", lambda event: self.on_server_select())
+
+        right = ttk.Frame(tk_root)
+        right.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        ttk.Label(right, text="Search POI name").pack(anchor="w")
+        ttk.Entry(right, textvariable=self.search_var).pack(fill="x")
+        self.search_var.trace_add("write", lambda *_: self.refilter())
+
+        cat_frame = ttk.Frame(right)
+        cat_frame.pack(anchor="w", pady=4)
+        for category in CATEGORIES:
+            ttk.Checkbutton(
+                cat_frame,
+                text=category,
+                variable=self.category_vars[category],
+                command=self.refilter,
+            ).pack(side="left")
+
+        self.count_label = ttk.Label(right, text="No server selected")
+        self.count_label.pack(anchor="w")
+
+        panels = ttk.Frame(right)
+        panels.pack(fill="both", expand=True)
+
+        columns = ("sel", "name", "category", "x", "y", "z")
+        self.results = ttk.Treeview(panels, columns=columns, show="headings")
+        for column in columns:
+            self.results.heading(column, text="✓" if column == "sel" else column)
+            self.results.column(column, width=30 if column == "sel" else 140)
+        self.results.pack(side="left", fill="both", expand=True)
+        self.results.bind("<Button-3>", self.on_right_click)
+        self.results.bind("<Button-1>", self.on_checkbox_click)
+        self.results.bind("space", self.toggle_selected)
+        self.results.bind("Control-c", lambda event: self.copy_selected())
+
+        self.map_panel = MapPanel(panels)
+        self.map_panel.pack(side="left", fill="y")
+
+        button_frame = ttk.Frame(right)
+        button_frame.pack(anchor="w", pady=4)
+        ttk.Button(button_frame, text="Export CSV", command=self.export_selected).pack(side="left")
+        ttk.Button(
+            button_frame, text="Clear map selection", command=self.clear_all_checks
+        ).pack(side="left")
+
+        self.set_saves_root(saves_root if saves_root is not None else default_root())
+        if localization_path is not None:
+            self.set_localization(localization_path)
+
+    def set_localization(self, path: Path) -> None:
+        """Load Localization.csv; localized search stays off when it is unusable."""
+        result = load_localization(path)
+        self.localization = result.mapping if not result.issues and result.mapping else None
+        self.refilter()
+
+    def set_saves_root(self, root_path: Path | None) -> None:
+        """Rebuild the server list from a new root (runtime root change)."""
+        self.root_path = root_path
+        self.servers = scan_servers(root_path) if root_path else []
+        self.server_list.delete(*self.server_list.get_children())
+        if not self.servers:
+            self.count_label.config(text=f"No servers found under {root_path}")
+        for server in self.servers:
+            self.server_list.insert("", "end", iid=str(server.path), values=(server.display_label,))
+        self.index = None
+        self.filtered = []
+        self.checked.clear()
+        self.map_panel.set_server(None)
+        self._populate_results()
+
+    def on_server_select(self) -> None:
+        selected = self.server_list.selection()
+        if not selected:
+            return
+        server = next(s for s in self.servers if str(s.path) == selected[0])
+        self.index = build_index(server.path)
+        issues = len(self.index.errors)
+        suffix = f" ({issues} file issues)" if issues else ""
+        self.count_label.config(text=f"{len(self.index.records)} POIs{suffix}")
+        self.checked.clear()
+        self.map_panel.set_server(server.path)
+        self.refilter()
+
+    def active_categories(self) -> set[str]:
+        return {c for c, var in self.category_vars.items() if var.get()}
+
+    def refilter(self) -> None:
+        if self.index is None:
+            self.filtered = []
+        else:
+            self.filtered = filter_records(
+                self.index.records,
+                self.search_var.get(),
+                self.active_categories(),
+                self.localization,
+            )
+        self.checked.intersection_update(self.filtered)
+        self._populate_results()
+        self._render_map()
+
+    def _populate_results(self) -> None:
+        self.results.delete(*self.results.get_children())
+        for i, record in enumerate(self.filtered):
+            self.results.insert(
+                "",
+                "end",
+                iid=str(i),
+                values=(
+                    CHECKED_GLYPH if record in self.checked else UNCHECKED_GLYPH,
+                    display_name(record, self.localization),
+                    record.category,
+                    record.x,
+                    record.y,
+                    record.z,
+                ),
+            )
+
+    def on_checkbox_click(self, event) -> None:
+        """Toggle the box when the click lands on the sel column; rows keep working."""
+        column = self.results.identify_column(event.x)
+        if column not in ("#sel", "#1"):
+            return
+        row = self.results.identify_row(event.y)
+        if not row:
+            return
+        self.toggle_check(self.filtered[int(row)])
+
+    def toggle_selected(self, event=None) -> None:
+        """Toggle the checkbox of the selected row (space key)."""
+        selected = self.results.selection()
+        if not selected:
+            return
+        self.toggle_check(self.filtered[int(selected[0])])
+
+    def toggle_check(self, record) -> None:
+        """Add/remove a record from the checked set and refresh table and map."""
+        if record in self.checked:
+            self.checked.discard(record)
+        else:
+            self.checked.add(record)
+        for i, r in enumerate(self.filtered):
+            if r == record:
+                self._update_row_checkbox(str(i), record)
+        self._render_map()
+
+    def clear_all_checks(self) -> None:
+        """Uncheck every row and clear all markers from the map."""
+        self.checked.clear()
+        for i, r in enumerate(self.filtered):
+            self._update_row_checkbox(str(i), r)
+        self._render_map()
+
+    def _update_row_checkbox(self, iid: str, record) -> None:
+        values = list(self.results.item(iid, "values"))
+        values[0] = CHECKED_GLYPH if record in self.checked else UNCHECKED_GLYPH
+        self.results.item(iid, values=values)
+
+    def _render_map(self) -> None:
+        self.map_panel.render(self.filtered, self.checked)
+
+    def on_right_click(self, event) -> None:
+        row = self.results.identify_row(event.y)
+        if row:
+            self.results.selection_set(row)
+            menu = tk.Menu(self.tk_root, tearoff=0)
+            menu.add_command(label="Copy coordinate", command=self.copy_selected)
+            menu.post(event.x_root, event.y_root)
+
+    def copy_selected(self) -> str | None:
+        selected = self.results.selection()
+        if not selected:
+            return None
+        text = format_coord(self.filtered[int(selected[0])])
+        self.tk_root.clipboard_clear()
+        self.tk_root.clipboard_append(text)
+        return text
+
+    def export_to_path(self, path: Path) -> Path:
+        """Write the visible filtered rows; raises ValueError when empty."""
+        if not self.filtered:
+            raise ValueError("Nothing to export")
+        return write_csv(self.filtered, path)
+
+    def export_selected(self) -> Path | None:
+        if not self.filtered:
+            messagebox.showinfo("Export", "There is nothing to export.")
+            return None
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv", filetypes=[("CSV files", "*.csv")]
+        )
+        if not path:
+            return None
+        return self.export_to_path(Path(path))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="poi-finder", description="Look up POIs from 7 Days to Die saves"
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="saves root (default %%APPDATA%%\\7DaysToDie\\SavesLocal)",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="print discovered servers and exit",
+    )
+    parser.add_argument(
+        "--localization",
+        type=Path,
+        default=None,
+        help="Localization.csv path (default ProgramFiles(x86) Steam path)",
+    )
+    args = parser.parse_args(argv)
+    root_path = args.root if args.root else default_root()
+    servers = scan_servers(root_path) if root_path else []
+    if args.list:
+        for server in servers:
+            print(server.display_label)
+        return 0
+    if args.localization is not None:
+        localization_path = args.localization
+    else:
+        localization_path = resolve_localization_path(
+            default_localization_path(),
+            lambda message: filedialog.askopenfilename(
+                message=message, filetypes=[("Localization CSV", "*.csv")]
+            ),
+            lambda message: messagebox.showinfo("Localization", message),
+        )
+    tk_root = tk.Tk()
+    PoiFinderApp(tk_root, root_path, localization_path)
+    tk_root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    main()

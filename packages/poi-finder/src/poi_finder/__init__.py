@@ -1,0 +1,1 @@
+"""POI Finder GUI package."""
