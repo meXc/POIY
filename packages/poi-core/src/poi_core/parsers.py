@@ -30,10 +30,14 @@ def parse_zones(world_dir: Path) -> list[PoiRecord]:
             continue
         corner1 = zone["Corner1"]
         corner2 = zone["Corner2"]
-        x = (corner1["x"] + corner2["x"]) / 2
-        y = (corner1["y"] + corner2["y"]) / 2
-        z = (corner1["z"] + corner2["z"]) / 2
-        records.append(PoiRecord(zone.get("Name", "?"), "city", x, y, z))
+        c1 = (corner1["x"], corner1["y"], corner1["z"])
+        c2 = (corner2["x"], corner2["y"], corner2["z"])
+        x = (c1[0] + c2[0]) / 2
+        y = (c1[1] + c2[1]) / 2
+        z = (c1[2] + c2[2]) / 2
+        records.append(
+            PoiRecord(zone.get("Name", "?"), "city", x, y, z, corner1=c1, corner2=c2)
+        )
     return records
 
 

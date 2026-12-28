@@ -18,3 +18,5 @@ class PoiRecord:
     y: float
     z: float
     rotation: int = 0
+    corner1: tuple[float, float, float] | None = None
+    corner2: tuple[float, float, float] | None = None

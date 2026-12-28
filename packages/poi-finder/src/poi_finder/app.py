@@ -39,6 +39,13 @@ def resolve_localization_path(default_path, ask_path, notify) -> Path | None:
     return path
 
 
+def format_game_coords(x: float, z: float) -> str:
+    """In-game compass notation: E/W x - N/S z (x>=0 East, z>=0 North)."""
+    ew = "E" if x >= 0 else "W"
+    ns = "N" if z >= 0 else "S"
+    return f"{ew} {int(abs(x))} - {ns} {int(abs(z))}"
+
+
 class PoiFinderApp:
     """Main window: server list, search, category filters, results, copy, export."""
 
@@ -88,7 +95,7 @@ class PoiFinderApp:
         panels = ttk.Frame(right)
         panels.pack(fill="both", expand=True)
 
-        columns = ("sel", "name", "category", "x", "y", "z")
+        columns = ("sel", "name", "category", "x", "y", "z", "coords")
         self.results = ttk.Treeview(panels, columns=columns, show="headings")
         for column in columns:
             self.results.heading(column, text="✓" if column == "sel" else column)
@@ -178,6 +185,7 @@ class PoiFinderApp:
                     record.x,
                     record.y,
                     record.z,
+                    format_game_coords(record.x, record.z),
                 ),
             )
 
@@ -222,7 +230,8 @@ class PoiFinderApp:
         self.results.item(iid, values=values)
 
     def _render_map(self) -> None:
-        self.map_panel.render(self.filtered, self.checked)
+        names = {r: display_name(r, self.localization) for r in self.filtered}
+        self.map_panel.render(self.filtered, self.checked, names)
 
     def on_right_click(self, event) -> None:
         row = self.results.identify_row(event.y)

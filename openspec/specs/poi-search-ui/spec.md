@@ -18,7 +18,7 @@ The GUI SHALL list all discovered servers (labeled per save-discovery) and SHALL
 - **THEN** the GUI shows an empty server list and a clear message, and remains usable
 
 ### Requirement: Search POIs by name
-The GUI SHALL filter the selected server's POI records by a case-insensitive substring of the POI raw name **or** its localized display name (when localization is available), applied as the user types, and SHALL show matching records with their display name (localized name when available, otherwise the raw name), category, and `x,y,z` position.
+The GUI SHALL filter the selected server's POI records by a case-insensitive substring of the POI raw name **or** its localized display name (when localization is available), applied as the user types, and SHALL show matching records with their display name (localized name when available, otherwise the raw name), category, and `x,y,z` position. For city zones, the shown `x,y,z` position SHALL be the center of the zone area, computed from the zone corners.
 
 #### Scenario: Substring match
 - **WHEN** the user types "army" into the search box
@@ -31,6 +31,10 @@ The GUI SHALL filter the selected server's POI records by a case-insensitive sub
 #### Scenario: No matches
 - **WHEN** the user types a query with no matching POI
 - **THEN** the result list is empty and no error is raised
+
+#### Scenario: City row shows zone center
+- **WHEN** the results list the city "Rostock" from a zone with corners (1404,0,4707) and (2143,0,4022)
+- **THEN** its `x,y,z` columns show (1773.5, 0, 4364.5), the center of the zone area
 
 ### Requirement: Filter by category
 The GUI SHALL allow the user to restrict results to one or more POI categories (prefab, city, spawn) in combination with the name search.
@@ -82,3 +86,18 @@ The GUI SHALL give each result row a checkbox, SHALL allow any combination of ro
 #### Scenario: Search change drops invisible checks
 - **WHEN** the user narrows the search so a previously checked POI is no longer listed
 - **THEN** that POI counts as unchecked: it is not drawn on the map, and it does not reappear when it becomes listed again
+
+### Requirement: Show in-game coordinates column
+The results table SHALL show, for each result row, an in-game coordinates column formatted `E/W x - N/S z`, where x and z are absolute values, x ≥ 0 renders `E` and x < 0 renders `W`, z ≥ 0 renders `N` and z < 0 renders `S`.
+
+#### Scenario: Northeast coordinates
+- **WHEN** a result at x=300, z=400 is listed
+- **THEN** its coordinates column shows `E 300 - N 400`
+
+#### Scenario: Southwest coordinates
+- **WHEN** a result at x=-300, z=-400 is listed
+- **THEN** its coordinates column shows `W 300 - S 400`
+
+#### Scenario: Zero coordinates
+- **WHEN** a result at x=0, z=0 is listed
+- **THEN** its coordinates column shows `E 0 - N 0`

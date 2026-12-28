@@ -11,6 +11,7 @@ tk = pytest.importorskip("tkinter")
 from pathlib import Path
 
 from poi_core.localization import clear_localization_cache, default_localization_path
+from poi_finder.map_view import CANVAS_SIZE, map_pixel
 from poi_finder.app import (
     DISABLED_MESSAGE,
     PROMPT_MESSAGE,
@@ -238,10 +239,10 @@ def test_checkbox_toggle_and_multi_select(app):
     assert len(app_instance.checked) == 2
     assert app_instance.results.item("0", "values")[0] == "☑"
     assert app_instance.results.item("1", "values")[0] == "☑"
-    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 4
     app_instance.toggle_check(records[0])
     assert records[0] not in app_instance.checked
-    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
 
 
 def test_copy_still_works_with_checkbox_column(app):
@@ -262,7 +263,7 @@ def test_search_narrowing_drops_checked(app):
     app_instance.search_var.set("army")
     record = next(r for r in app_instance.filtered if r.name == "army_camp_07")
     app_instance.toggle_check(record)
-    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
     app_instance.search_var.set("ham")
     assert record not in app_instance.filtered
     assert record not in app_instance.checked
@@ -314,7 +315,7 @@ def test_click_on_sel_column_toggles(app):
     app_instance.on_checkbox_click(SimpleNamespace(x=10, y=20))
     assert record in app_instance.checked
     assert app_instance.results.item("0", "values")[0] == "☑"
-    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
     app_instance.results.identify_column = lambda x: "#1"
     app_instance.on_checkbox_click(SimpleNamespace(x=10, y=20))
     assert record not in app_instance.checked
@@ -340,7 +341,112 @@ def test_space_toggles_selected_row(app):
     app_instance.toggle_selected()
     assert app_instance.filtered[1] in app_instance.checked
     assert app_instance.results.item("1", "values")[0] == "☑"
-    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 1
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 2
     app_instance.toggle_selected()
     assert app_instance.checked == set()
     assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_coords_column_shows_in_game_notation(tmp_path, root):
+    world = (tmp_path / "server1" / "World")
+    world.mkdir(parents=True)
+    (world / "prefabs.xml").write_text(
+        "<prefabs>"
+        '<decoration name="pos" position="300,0,400" />'
+        '<decoration name="neg" position="-300,0,-400" />'
+        '<decoration name="zero" position="0,0,0" />'
+        "</prefabs>",
+        encoding="utf-8",
+    )
+    app_instance = PoiFinderApp(root, tmp_path)
+    _select_first_server(app_instance)
+    rows = {
+        row[1]: row[6]
+        for row in (
+            app_instance.results.item(iid, "values")
+            for iid in app_instance.results.get_children()
+        )
+    }
+    assert rows["pos"] == "E 300 - N 400"
+    assert rows["neg"] == "W 300 - S 400"
+    assert rows["zero"] == "E 0 - N 0"
+
+
+def _canvas_items(canvas, item_type):
+    return [i for i in canvas.find_withtag("marker") if canvas.type(i) == item_type]
+
+
+def _label_texts(canvas):
+    return [canvas.itemcget(t, "text") for t in _canvas_items(canvas, "text")]
+
+
+def test_city_checked_draws_rectangle_center_and_label(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("rostock")
+    record = next(r for r in app_instance.filtered if r.name == "Rostock")
+    app_instance.toggle_check(record)
+    panel = app_instance.map_panel
+    canvas = panel.canvas
+    rects = _canvas_items(canvas, "rectangle")
+    ovals = _canvas_items(canvas, "oval")
+    assert len(rects) == 1
+    assert len(ovals) == 1
+    assert _label_texts(canvas) == ["Rostock"]
+    size_x, size_z = panel.size
+    width = panel.image.width() * panel.scale
+    height = panel.image.height() * panel.scale
+    offset_x = (CANVAS_SIZE - panel.image.width()) / 2
+    offset_y = (CANVAS_SIZE - panel.image.height()) / 2
+    cx, cy = map_pixel(record.x, record.z, size_x, size_z, width, height)
+    cx = offset_x + cx / panel.scale
+    cy = offset_y + cy / panel.scale
+    c1x, c1y = map_pixel(record.corner1[0], record.corner1[2], size_x, size_z, width, height)
+    c2x, c2y = map_pixel(record.corner2[0], record.corner2[2], size_x, size_z, width, height)
+    x1, y1, x2, y2 = canvas.coords(rects[0])
+    assert (x1, y1, x2, y2) == pytest.approx(
+        (
+            min(offset_x + c1x / panel.scale, offset_x + c2x / panel.scale),
+            min(offset_y + c1y / panel.scale, offset_y + c2y / panel.scale),
+            max(offset_x + c1x / panel.scale, offset_x + c2x / panel.scale),
+            max(offset_y + c1y / panel.scale, offset_y + c2y / panel.scale),
+        )
+    )
+    ox1, oy1, ox2, oy2 = canvas.coords(ovals[0])
+    assert ((ox1 + ox2) / 2, (oy1 + oy2) / 2) == pytest.approx((cx, cy))
+    app_instance.toggle_check(record)
+    assert len(canvas.find_withtag("marker")) == 0
+
+
+def test_prefab_label_next_to_marker(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("army_camp_07")
+    record = next(
+        r for r in app_instance.filtered if (r.x, r.y, r.z) == (3177.0, 31.0, 3648.0)
+    )
+    app_instance.toggle_check(record)
+    assert _label_texts(app_instance.map_panel.canvas) == ["army_camp_07"]
+    app_instance.toggle_check(record)
+    assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
+
+
+def test_localized_label_used(root):
+    clear_localization_cache()
+    instance = _localized_app(root)
+    instance.server_list.selection_set(instance.server_list.get_children()[0])
+    instance.on_server_select()
+    instance.search_var.set("army_camp_07")
+    record = next(r for r in instance.filtered if r.name == "army_camp_07")
+    instance.toggle_check(record)
+    assert _label_texts(instance.map_panel.canvas) == ["Fort Rush"]
+    clear_localization_cache()
+
+
+def test_city_row_shows_zone_center(app):
+    app_instance, root = app
+    _select_first_server(app_instance)
+    app_instance.search_var.set("rostock")
+    record = next(r for r in app_instance.filtered if r.name == "Rostock")
+    row = app_instance.results.item(str(app_instance.filtered.index(record)), "values")
+    assert [float(row[3]), float(row[4]), float(row[5])] == [1773.5, 0.0, 4364.5]

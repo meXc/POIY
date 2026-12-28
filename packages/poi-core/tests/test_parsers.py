@@ -42,6 +42,28 @@ def test_city_names_and_midpoints():
     )
 
 
+def test_zone_corners_stored():
+    records = parse_zones(FIXTURE_WORLD)
+    rostock = next(r for r in records if r.name == "Rostock")
+    assert rostock.corner1 == (1404, 0, 4707)
+    assert rostock.corner2 == (2143, 0, 4022)
+
+
+def test_prefab_and_spawn_have_no_corners():
+    prefabs = parse_prefabs(FIXTURE_WORLD)
+    spawns = parse_spawnpoints(FIXTURE_WORLD)
+    assert all(r.corner1 is None and r.corner2 is None for r in prefabs)
+    assert all(r.corner1 is None and r.corner2 is None for r in spawns)
+
+
+def test_records_with_corners_stay_hashable():
+    records = parse_zones(FIXTURE_WORLD)
+    checked = set(records)
+    assert len(checked) == len(records)
+    checked.discard(records[0])
+    assert records[0] not in checked
+
+
 def test_inactive_zone_skipped(tmp_path):
     zones = tmp_path / "zones.json"
     zones.write_text(
