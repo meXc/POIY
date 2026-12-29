@@ -103,7 +103,7 @@ class PoiFinderApp:
         self.results.pack(side="left", fill="both", expand=True)
         self.results.bind("<Button-3>", self.on_right_click)
         self.results.bind("<Button-1>", self.on_checkbox_click)
-        self.results.bind("space", self.toggle_selected)
+        self.results.bind("<space>", self.toggle_selected)
         self.results.bind("Control-c", lambda event: self.copy_selected())
 
         self.map_panel = MapPanel(panels)
