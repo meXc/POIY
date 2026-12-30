@@ -2,7 +2,7 @@
 
 from typing import Iterable
 
-from poi_core import PoiRecord
+from poi_core import CATEGORY_PREFAB, PoiRecord
 
 
 def filter_records(
@@ -10,14 +10,23 @@ def filter_records(
     query: str,
     categories: Iterable[str],
     localization: dict[str, str] | None = None,
+    allowed_prefabs: set[str] | None = None,
 ) -> list[PoiRecord]:
-    """Records whose raw or localized name contains query (case-insensitive)."""
+    """Records whose raw or localized name contains query, optionally limited by block-bearing prefabs."""
     needle = query.strip().lower()
     active = set(categories)
+    allowed_lower = (
+        {name.lower() for name in allowed_prefabs} if allowed_prefabs is not None else None
+    )
     matches = []
     for r in records:
         if r.category not in active:
             continue
+        if allowed_lower is not None:
+            if r.category != CATEGORY_PREFAB:
+                continue
+            if r.name not in allowed_prefabs and r.name.lower() not in allowed_lower:
+                continue
         localized = localization.get(r.name.lower()) if localization else None
         if needle in r.name.lower() or (localized and needle in localized.lower()):
             matches.append(r)

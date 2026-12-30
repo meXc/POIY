@@ -12,7 +12,7 @@ uv workspace with two packages:
 
 - `packages/poi-core` — library: server discovery (`hosts.txt`,
   `RemoteWorldInfo.xml` labels), parsing, per-server cache with file
-  fingerprints, `PoiRecord` model.
+  fingerprints, `PoiRecord` model, and incremental `.blocks.nim` block cache.
 - `packages/poi-finder` — the Tkinter GUI app, depends on `poi-core`.
 
 ```
@@ -42,9 +42,25 @@ uv run poi-finder --root example/SavesLocal --list # print discovered servers an
 ```
 
 In the app: pick a server, type a name search (case-insensitive substring),
-toggle category checkboxes (prefab/city/spawn), right-click a result row or
-press `Ctrl+C` to copy its `x,y,z` coordinate, and use **Export CSV** to save
-the filtered rows (`name,category,x,y,z`).
+toggle category checkboxes (prefab/city/spawn), and use the **Block** dropdown
+next to them to restrict prefab results to POIs containing one of six exact
+vending machine blocks (`cntVendingMachine`, `cntVendingMachineTrader`,
+`cntVendingMachine2`, `cntVendingMachineEnergy`, `cntVendingMachineWater`,
+`cntVendingMachineSnacksFull`); options show the `Localization.csv` display name
+plus the internal name. The block index is built from the game's `Data/Prefabs`
+`.blocks.nim` files and `Data/Config/blockplaceholders.xml` (assuming
+`VendingEnabled=true`, ignoring `!VendingEnabled` options, and computing each
+working machine's chance as its `prob` divided by the total enabled `prob`
+inside its placeholder), and cached incrementally in
+`%APPDATA%\POIFinder\block_cache.json` (with a `.meta.json` fingerprint
+sidecar), so saves are never modified. When a vending-machine block filter is
+active, the **Chance** column shows the selected machine's spawn percentage
+(`100%` for direct or trader-enabled matches); it is blank when no filter is
+selected. Check **100% only** next to the Block dropdown to show only prefab
+POIs with a 100% chance for the selected machine (it has no effect when no
+vending-machine filter is selected). Right-click a result row or press `Ctrl+C` to copy its `x,y,z`
+coordinate, and use **Export CSV** to save the filtered rows
+(`name,category,x,y,z`, without the Chance column).
 
 ## Test and format
 

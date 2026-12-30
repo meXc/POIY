@@ -5,6 +5,13 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from poi_core.blocks import (
+    TARGET_BLOCKS,
+    build_block_cache,
+    default_prefabs_dir,
+    prefab_chances_for_block,
+    prefab_stems_for_block,
+)
 from poi_core.discovery import default_root, scan_servers
 from poi_core.index import build_index
 from poi_core.localization import default_localization_path, load_localization
@@ -14,10 +21,18 @@ from poi_finder.filtering import display_name, filter_records
 from poi_finder.map_view import MapPanel
 
 CATEGORIES = ("prefab", "city", "spawn")
+BLOCK_OPTIONS = TARGET_BLOCKS
+BLOCK_FILTER_ALL = "All blocks"
 PROMPT_MESSAGE = "Please select 7D2D config data path"
 DISABLED_MESSAGE = "no path selected, search by localised named disabled"
 CHECKED_GLYPH = "☑"
 UNCHECKED_GLYPH = "☐"
+
+
+def block_option_label(block: str, localization: dict[str, str] | None) -> str:
+    """Localized name plus internal block name, or the internal name alone."""
+    localized = localization.get(block.lower()) if localization else None
+    return f"{localized} ({block})" if localized else block
 
 
 def resolve_localization_path(default_path, ask_path, notify) -> Path | None:
@@ -60,8 +75,12 @@ class PoiFinderApp:
         self.index = None
         self.filtered: list = []
         self.localization: dict[str, str] | None = None
+        self.localization_path: Path | None = None
+        self.block_cache: dict[str, list[str]] | None = None
         self.search_var = tk.StringVar()
         self.category_vars = {c: tk.BooleanVar(value=True) for c in CATEGORIES}
+        self.block_var = tk.StringVar(value=BLOCK_FILTER_ALL)
+        self.only_100_var = tk.BooleanVar(value=False)
         self.checked: set = set()
 
         server_frame = ttk.Frame(tk_root)
@@ -89,17 +108,44 @@ class PoiFinderApp:
                 command=self.refilter,
             ).pack(side="left")
 
+        ttk.Label(cat_frame, text="Block:").pack(side="left", padx=(12, 0))
+        self.block_combo = ttk.Combobox(
+            cat_frame,
+            textvariable=self.block_var,
+            state="readonly",
+            width=42,
+        )
+        self.block_combo.pack(side="left")
+        ttk.Checkbutton(
+            cat_frame,
+            text="100% only",
+            variable=self.only_100_var,
+            command=self.refilter,
+        ).pack(side="left", padx=(8, 0))
+        self._rebuild_block_options()
+        self.block_var.trace_add("write", lambda *_: self.refilter())
+
         self.count_label = ttk.Label(right, text="No server selected")
         self.count_label.pack(anchor="w")
 
         panels = ttk.Frame(right)
         panels.pack(fill="both", expand=True)
 
-        columns = ("sel", "name", "category", "x", "y", "z", "coords")
+        columns = ("sel", "name", "category", "chance", "x", "y", "z", "coords")
         self.results = ttk.Treeview(panels, columns=columns, show="headings")
+        widths = {
+            "sel": 30,
+            "name": 170,
+            "category": 80,
+            "chance": 70,
+            "x": 90,
+            "y": 70,
+            "z": 90,
+            "coords": 140,
+        }
         for column in columns:
             self.results.heading(column, text="✓" if column == "sel" else column)
-            self.results.column(column, width=30 if column == "sel" else 140)
+            self.results.column(column, width=widths[column], stretch=column != "sel")
         self.results.pack(side="left", fill="both", expand=True)
         self.results.bind("<Button-3>", self.on_right_click)
         self.results.bind("<Button-1>", self.on_checkbox_click)
@@ -112,9 +158,9 @@ class PoiFinderApp:
         button_frame = ttk.Frame(right)
         button_frame.pack(anchor="w", pady=4)
         ttk.Button(button_frame, text="Export CSV", command=self.export_selected).pack(side="left")
-        ttk.Button(
-            button_frame, text="Clear map selection", command=self.clear_all_checks
-        ).pack(side="left")
+        ttk.Button(button_frame, text="Clear map selection", command=self.clear_all_checks).pack(
+            side="left"
+        )
 
         self.set_saves_root(saves_root if saves_root is not None else default_root())
         if localization_path is not None:
@@ -123,8 +169,59 @@ class PoiFinderApp:
     def set_localization(self, path: Path) -> None:
         """Load Localization.csv; localized search stays off when it is unusable."""
         result = load_localization(path)
+        previous_block = self.selected_block()
+        self.localization_path = Path(path)
         self.localization = result.mapping if not result.issues and result.mapping else None
+        self.block_cache = None
+        self._rebuild_block_options(previous_block)
         self.refilter()
+
+    def selected_block(self) -> str | None:
+        """Internal block name for the current dropdown selection, or None for unfiltered."""
+        label = self.block_var.get()
+        return next(
+            (
+                block
+                for block in BLOCK_OPTIONS
+                if block_option_label(block, self.localization) == label
+            ),
+            None,
+        )
+
+    def _rebuild_block_options(self, selected: str | None = None) -> None:
+        self.block_combo["values"] = [
+            BLOCK_FILTER_ALL,
+            *(block_option_label(block, self.localization) for block in BLOCK_OPTIONS),
+        ]
+        self.block_var.set(
+            BLOCK_FILTER_ALL
+            if selected is None
+            else block_option_label(selected, self.localization)
+        )
+
+    def active_allowed_prefabs(self) -> set[str] | None:
+        """Prefab names for the selected block, limited to 100% matches when requested."""
+        chances = self.selected_block_chances()
+        if chances is None:
+            return None
+        if self.only_100_var.get():
+            return {name for name, chance in chances.items() if chance >= 100.0 - 1e-9}
+        return set(chances)
+
+    def selected_block_chances(self) -> dict[str, float] | None:
+        """Lowercased prefab name -> spawn chance percent for the active block filter."""
+        block = self.selected_block()
+        if block is None:
+            return None
+        try:
+            if self.block_cache is None:
+                self.block_cache = build_block_cache(
+                    default_prefabs_dir(self.localization_path),
+                    localization_path=self.localization_path,
+                )
+        except OSError:
+            self.block_cache = {}
+        return prefab_chances_for_block(self.block_cache, block)
 
     def set_saves_root(self, root_path: Path | None) -> None:
         """Rebuild the server list from a new root (runtime root change)."""
@@ -166,13 +263,27 @@ class PoiFinderApp:
                 self.search_var.get(),
                 self.active_categories(),
                 self.localization,
+                self.active_allowed_prefabs(),
             )
         self.checked.intersection_update(self.filtered)
         self._populate_results()
         self._render_map()
 
+    def chance_label(self, record, chances: dict[str, float] | None) -> str:
+        """Display percentage for the active vending filter, blank otherwise."""
+        if chances is None or record.category != "prefab":
+            return ""
+        chance = chances.get(record.name.lower())
+        if chance is None:
+            return ""
+        rounded = round(chance, 2)
+        if abs(rounded - round(rounded)) < 1e-9:
+            return f"{int(round(rounded))}%"
+        return f"{rounded:.2f}".rstrip("0").rstrip(".") + "%"
+
     def _populate_results(self) -> None:
         self.results.delete(*self.results.get_children())
+        chances = self.selected_block_chances()
         for i, record in enumerate(self.filtered):
             self.results.insert(
                 "",
@@ -182,6 +293,7 @@ class PoiFinderApp:
                     CHECKED_GLYPH if record in self.checked else UNCHECKED_GLYPH,
                     display_name(record, self.localization),
                     record.category,
+                    self.chance_label(record, chances),
                     record.x,
                     record.y,
                     record.z,

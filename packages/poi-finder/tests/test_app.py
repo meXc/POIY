@@ -10,12 +10,20 @@ tk = pytest.importorskip("tkinter")
 
 from pathlib import Path
 
+from poi_core.blocks import (
+    BLOCK_PREFIX_STRUCT,
+    HEADER_STRUCT,
+    TARGET_BLOCKS,
+    default_block_cache_path,
+)
 from poi_core.localization import clear_localization_cache, default_localization_path
 from poi_finder.map_view import CANVAS_SIZE, map_pixel
 from poi_finder.app import (
+    BLOCK_FILTER_ALL,
     DISABLED_MESSAGE,
     PROMPT_MESSAGE,
     PoiFinderApp,
+    block_option_label,
     main,
     resolve_localization_path,
 )
@@ -209,7 +217,7 @@ def _select_first_server(app_instance):
 
 
 def _tmp_server(tmp_path, with_biomes=False, with_map_info=True):
-    world = (tmp_path / "server1" / "World")
+    world = tmp_path / "server1" / "World"
     world.mkdir(parents=True)
     (world / "prefabs.xml").write_text(PREFABS_FIXTURE, encoding="utf-8")
     if with_biomes:
@@ -348,7 +356,7 @@ def test_space_toggles_selected_row(app):
 
 
 def test_coords_column_shows_in_game_notation(tmp_path, root):
-    world = (tmp_path / "server1" / "World")
+    world = tmp_path / "server1" / "World"
     world.mkdir(parents=True)
     (world / "prefabs.xml").write_text(
         "<prefabs>"
@@ -361,10 +369,9 @@ def test_coords_column_shows_in_game_notation(tmp_path, root):
     app_instance = PoiFinderApp(root, tmp_path)
     _select_first_server(app_instance)
     rows = {
-        row[1]: row[6]
+        row[1]: row[7]
         for row in (
-            app_instance.results.item(iid, "values")
-            for iid in app_instance.results.get_children()
+            app_instance.results.item(iid, "values") for iid in app_instance.results.get_children()
         )
     }
     assert rows["pos"] == "E 300 - N 400"
@@ -422,9 +429,7 @@ def test_prefab_label_next_to_marker(app):
     app_instance, root = app
     _select_first_server(app_instance)
     app_instance.search_var.set("army_camp_07")
-    record = next(
-        r for r in app_instance.filtered if (r.x, r.y, r.z) == (3177.0, 31.0, 3648.0)
-    )
+    record = next(r for r in app_instance.filtered if (r.x, r.y, r.z) == (3177.0, 31.0, 3648.0))
     app_instance.toggle_check(record)
     assert _label_texts(app_instance.map_panel.canvas) == ["army_camp_07"]
     app_instance.toggle_check(record)
@@ -449,4 +454,261 @@ def test_city_row_shows_zone_center(app):
     app_instance.search_var.set("rostock")
     record = next(r for r in app_instance.filtered if r.name == "Rostock")
     row = app_instance.results.item(str(app_instance.filtered.index(record)), "values")
-    assert [float(row[3]), float(row[4]), float(row[5])] == [1773.5, 0.0, 4364.5]
+    assert [float(row[4]), float(row[5]), float(row[6])] == [1773.5, 0.0, 4364.5]
+
+
+BLOCK_LOCALIZATION_CSV = (
+    "Key,File,Type,UsedInMainMenu,NoTranslate,KeepLoaded,english\n"
+    "army_camp_07,POI,POIName,,x,x,Fort Rush\n"
+    "cntVendingMachine,blocks,Container,,,,Player Vending Machine\n"
+    "cntVendingMachineTrader,blocks,Container,,,,Vending Machine Rental\n"
+    "cntVendingMachine2,blocks,Container,,,,Vending Machine\n"
+    "cntVendingMachineEnergy,blocks,Container,,,,Vending Machine\n"
+    "cntVendingMachineWater,blocks,Container,,,,Vending Machine\n"
+    "cntVendingMachineSnacksFull,blocks,Block,,,,Vending Machine\n"
+)
+
+
+def make_nim(path: Path, names: list[str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = bytearray(HEADER_STRUCT.pack(1, len(names)))
+    for i, name in enumerate(names):
+        encoded = name.encode("utf-8")
+        payload.extend(BLOCK_PREFIX_STRUCT.pack(22461 + i, len(encoded)))
+        payload.extend(encoded)
+    path.write_bytes(payload)
+    return path
+
+
+def _block_test_server(tmp_path, monkeypatch, *, with_cache=True):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "empty_pf"))
+    game = tmp_path / "game"
+    config = game / "Data" / "Config"
+    prefabs_dir = game / "Data" / "Prefabs"
+    config.mkdir(parents=True)
+    prefabs_dir.mkdir(parents=True)
+    localization = config / "Localization.csv"
+    localization.write_text(BLOCK_LOCALIZATION_CSV, encoding="utf-8")
+
+    world = tmp_path / "saves" / "server1" / "World"
+    world.mkdir(parents=True)
+    (world / "prefabs.xml").write_text(
+        "<prefabs>"
+        '<decoration name="shop_01" position="100,0,100" />'
+        '<decoration name="shop_02" position="200,0,200" />'
+        '<decoration name="trader_bob" position="300,0,300" />'
+        "</prefabs>",
+        encoding="utf-8",
+    )
+    (world / "zones.json").write_text("[]", encoding="utf-8")
+    (world / "spawnpoints.xml").write_text("<spawnpoints />", encoding="utf-8")
+    shutil.copy(FIXTURE_SERVER / "World" / "biomes.png", world / "biomes.png")
+    shutil.copy(FIXTURE_SERVER / "World" / "map_info.xml", world / "map_info.xml")
+    if with_cache:
+        make_nim(
+            prefabs_dir / "POIs" / "shop_01.blocks.nim",
+            ["cntVendingMachine2", "cntVendingMachine2RandomLootHelper"],
+        )
+        make_nim(
+            prefabs_dir / "POIs" / "shop_02.blocks.nim",
+            ["cntVendingMachine2Broken", "cntVendingMachineEnergy"],
+        )
+        make_nim(prefabs_dir / "POIs" / "trader_bob.blocks.nim", ["cntVendingMachineTrader"])
+    return tmp_path / "saves", localization
+
+
+def test_block_dropdown_default_and_labels(root, tmp_path):
+    plain = PoiFinderApp(root, FIXTURE_ROOT)
+    assert plain.block_var.get() == BLOCK_FILTER_ALL
+    assert list(plain.block_combo["values"]) == [BLOCK_FILTER_ALL, *TARGET_BLOCKS]
+
+    loc = tmp_path / "Localization.csv"
+    loc.write_text(BLOCK_LOCALIZATION_CSV, encoding="utf-8")
+    clear_localization_cache()
+    localized = PoiFinderApp(root, FIXTURE_ROOT, loc)
+    labels = list(localized.block_combo["values"])
+    assert labels[0] == BLOCK_FILTER_ALL
+    assert labels[1:] == [
+        "Player Vending Machine (cntVendingMachine)",
+        "Vending Machine Rental (cntVendingMachineTrader)",
+        "Vending Machine (cntVendingMachine2)",
+        "Vending Machine (cntVendingMachineEnergy)",
+        "Vending Machine (cntVendingMachineWater)",
+        "Vending Machine (cntVendingMachineSnacksFull)",
+    ]
+    assert len(set(labels[1:])) == len(TARGET_BLOCKS)
+    clear_localization_cache()
+
+
+def test_block_filter_combines_with_search_map_and_export(root, tmp_path, monkeypatch):
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+    clear_localization_cache()
+    instance = PoiFinderApp(root, saves_root, localization)
+    _select_first_server(instance)
+    assert len(instance.filtered) == 3
+
+    instance.block_var.set(block_option_label("cntVendingMachine2", instance.localization))
+    assert [r.name for r in instance.filtered] == ["shop_01"]
+    assert default_block_cache_path().is_file()
+
+    instance.search_var.set("shop")
+    assert [r.name for r in instance.filtered] == ["shop_01"]
+    instance.search_var.set("trader")
+    assert instance.filtered == []
+    instance.search_var.set("")
+
+    instance.toggle_check(instance.filtered[0])
+    assert len(instance.map_panel.canvas.find_withtag("marker")) == 2
+    out = tmp_path / "filtered.csv"
+    instance.export_to_path(out)
+    rows = list(csv.reader(out.read_text(encoding="utf-8").splitlines()))
+    assert rows == [
+        ["name", "category", "x", "y", "z"],
+        ["shop_01", "prefab", "100.0", "0.0", "100.0"],
+    ]
+
+    instance.block_var.set(block_option_label("cntVendingMachineWater", instance.localization))
+    assert instance.filtered == []
+    instance.block_var.set(BLOCK_FILTER_ALL)
+    assert {r.name for r in instance.filtered} == {"shop_01", "shop_02", "trader_bob"}
+    clear_localization_cache()
+
+
+def test_block_filter_handles_cache_write_error(root, tmp_path, monkeypatch):
+    import poi_finder.app as app_module
+
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch, with_cache=False)
+    clear_localization_cache()
+    instance = PoiFinderApp(root, saves_root, localization)
+    _select_first_server(instance)
+
+    def fail_build(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(app_module, "build_block_cache", fail_build)
+    instance.block_var.set(block_option_label("cntVendingMachine2", instance.localization))
+    assert instance.filtered == []
+    assert instance.block_var.get() == "Vending Machine (cntVendingMachine2)"
+    clear_localization_cache()
+
+
+def test_chance_column_shows_placeholder_percentage_and_blank_without_filter(
+    root, tmp_path, monkeypatch
+):
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+    game = localization.parent.parent
+    (game / "Config" / "blockplaceholders.xml").write_text(
+        '<blockplaceholders><placeholder name="cntVendingMachine2RandomLootHelper">'
+        '<block name="cntVendingMachine2Broken" prob=".66"/>'
+        '<block name="cntVendingMachine2" prob=".33"/>'
+        "</placeholder></blockplaceholders>",
+        encoding="utf-8",
+    )
+    make_nim(
+        game / "Prefabs" / "POIs" / "shop_03.blocks.nim",
+        ["cntVendingMachine2RandomLootHelper"],
+    )
+    world = saves_root / "server1" / "World"
+    (world / "prefabs.xml").write_text(
+        (world / "prefabs.xml")
+        .read_text(encoding="utf-8")
+        .replace("</prefabs>", '<decoration name="shop_03" position="400,0,400" /></prefabs>'),
+        encoding="utf-8",
+    )
+    clear_localization_cache()
+    instance = PoiFinderApp(root, saves_root, localization)
+    _select_first_server(instance)
+
+    def chances_for(name: str) -> str:
+        row = next(
+            instance.results.item(iid, "values")
+            for iid in instance.results.get_children()
+            if instance.results.item(iid, "values")[1] == name
+        )
+        return row[3]
+
+    assert chances_for("shop_01") == ""
+    assert chances_for("shop_03") == ""
+
+    instance.block_var.set(block_option_label("cntVendingMachine2", instance.localization))
+    assert {r.name for r in instance.filtered} == {"shop_01", "shop_03"}
+    assert chances_for("shop_01") == "100%"
+    assert chances_for("shop_03") == "33.33%"
+
+    out = tmp_path / "filtered.csv"
+    instance.export_to_path(out)
+    rows = list(csv.reader(out.read_text(encoding="utf-8").splitlines()))
+    assert rows[0] == ["name", "category", "x", "y", "z"]
+
+    instance.block_var.set(BLOCK_FILTER_ALL)
+    assert chances_for("shop_01") == ""
+    clear_localization_cache()
+
+
+def test_only_100_percent_checkbox_filters_vending_results(root, tmp_path, monkeypatch):
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+    game = localization.parent.parent
+    (game / "Config" / "blockplaceholders.xml").write_text(
+        "<blockplaceholders>"
+        '<placeholder name="cntVendingMachine2RandomLootHelper">'
+        '<block name="cntVendingMachine2Broken" prob=".66"/>'
+        '<block name="cntVendingMachine2" prob=".33"/>'
+        "</placeholder>"
+        '<placeholder name="cntVendingTraderSnacksRandomLootHelper">'
+        '<block name="cntVendingMachineSnacksFullBroken" sandboxoption="!VendingEnabled"/>'
+        '<block name="cntVendingMachineSnacksFull" sandboxoption="VendingEnabled"/>'
+        "</placeholder>"
+        "</blockplaceholders>",
+        encoding="utf-8",
+    )
+    make_nim(
+        game / "Prefabs" / "POIs" / "shop_03.blocks.nim",
+        ["cntVendingMachine2RandomLootHelper"],
+    )
+    make_nim(
+        game / "Prefabs" / "POIs" / "trader_bob.blocks.nim",
+        ["cntVendingMachineTrader", "cntVendingTraderSnacksRandomLootHelper"],
+    )
+    world = saves_root / "server1" / "World"
+    (world / "prefabs.xml").write_text(
+        (world / "prefabs.xml")
+        .read_text(encoding="utf-8")
+        .replace("</prefabs>", '<decoration name="shop_03" position="400,0,400" /></prefabs>'),
+        encoding="utf-8",
+    )
+    clear_localization_cache()
+    instance = PoiFinderApp(root, saves_root, localization)
+    _select_first_server(instance)
+
+    assert instance.only_100_var.get() is False
+    assert len(instance.filtered) == 4
+
+    instance.block_var.set(block_option_label("cntVendingMachine2", instance.localization))
+    assert {r.name for r in instance.filtered} == {"shop_01", "shop_03"}
+    instance.only_100_var.set(True)
+    instance.refilter()
+    assert [r.name for r in instance.filtered] == ["shop_01"]
+    assert instance.results.item("0", "values")[3] == "100%"
+
+    # Trader-enabled working machine placeholder (100%) stays visible.
+    instance.block_var.set(block_option_label("cntVendingMachineSnacksFull", instance.localization))
+    assert [r.name for r in instance.filtered] == ["trader_bob"]
+    instance.search_var.set("trader")
+    out = tmp_path / "filtered.csv"
+    instance.export_to_path(out)
+    assert list(csv.reader(out.read_text(encoding="utf-8").splitlines())) == [
+        ["name", "category", "x", "y", "z"],
+        ["trader_bob", "prefab", "300.0", "0.0", "300.0"],
+    ]
+    instance.search_var.set("")
+
+    # Checkbox has no effect when no vending-machine block filter is active.
+    instance.block_var.set(BLOCK_FILTER_ALL)
+    assert len(instance.filtered) == 4
+
+    instance.block_var.set(block_option_label("cntVendingMachine2", instance.localization))
+    instance.only_100_var.set(False)
+    instance.refilter()
+    assert {r.name for r in instance.filtered} == {"shop_01", "shop_03"}
+    clear_localization_cache()

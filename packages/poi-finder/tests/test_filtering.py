@@ -69,6 +69,30 @@ def test_display_name_localized_and_raw():
     assert display_name(record, {}) == "army_camp_07"
 
 
+def test_allowed_prefabs_restricts_to_matching_prefabs():
+    records = [
+        PoiRecord("shop_01", "prefab", 1, 2, 3),
+        PoiRecord("shop_02", "prefab", 4, 5, 6),
+        PoiRecord("shop_01", "city", 7, 8, 9),
+        PoiRecord("spawnpoint", "spawn", 10, 11, 12),
+    ]
+    categories = ("prefab", "city", "spawn")
+    assert filter_records(records, "", categories, None, {"shop_01"}) == [records[0]]
+    assert filter_records(records, "", categories, None, set()) == []
+    assert filter_records(records, "", categories, None, None) == records
+
+
+def test_allowed_prefabs_combines_with_localized_search_and_casing():
+    records = [
+        PoiRecord("shop_01", "prefab", 1, 2, 3),
+        PoiRecord("shop_02", "prefab", 4, 5, 6),
+    ]
+    localization = {"shop_01": "Vending Hub", "shop_02": "Vending Hub"}
+    matches = filter_records(records, "hub", ("prefab",), localization, {"Shop_01"})
+    assert matches == [records[0]]
+    assert filter_records(records, "hub", ("prefab",), localization, {"shop_02"}) == [records[1]]
+
+
 def test_format_coord_army_camp():
     record = PoiRecord("army_camp_07", "prefab", 3177, 31, 3648)
     assert format_coord(record) == "3177,31,3648"

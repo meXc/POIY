@@ -18,7 +18,9 @@ SIZE_MISSING_MESSAGE = "positions cannot be placed"
 LEGEND_TEXT = "prefab red, city blue, spawn green"
 
 
-def map_pixel(x: float, z: float, size_x: float, size_z: float, width: int, height: int) -> tuple[float, float]:
+def map_pixel(
+    x: float, z: float, size_x: float, size_z: float, width: int, height: int
+) -> tuple[float, float]:
     """Full-image pixel for world (x, z); (0,0) is the image center, +Z (North) is up."""
     px = (x + size_x / 2) / size_x * width
     py = (size_z / 2 - z) / size_z * height

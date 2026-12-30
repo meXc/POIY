@@ -53,7 +53,9 @@ def test_worldname_only_label(tmp_path):
     world.mkdir(parents=True)
     (world / "prefabs.xml").write_text("<prefabs/>")
     (server / "hosts.txt").write_text("10.0.0.1:26927\n")
-    (server / "RemoteWorldInfo.xml").write_text('<RemoteWorldInfo worldName="myworld" gameVersion="V.3.50.16" />')
+    (server / "RemoteWorldInfo.xml").write_text(
+        '<RemoteWorldInfo worldName="myworld" gameVersion="V.3.50.16" />'
+    )
     info = scan_servers(tmp_path)[0]
     assert info.world_label == "myworld"
     assert info.display_label == "myworld @ 10.0.0.1:26927"
@@ -65,7 +67,9 @@ def test_gamename_only_no_empty_parentheses(tmp_path):
     world.mkdir(parents=True)
     (world / "prefabs.xml").write_text("<prefabs/>")
     (server / "hosts.txt").write_text("10.0.0.2:26927\n")
-    (server / "RemoteWorldInfo.xml").write_text('<RemoteWorldInfo gameName="2026_06_29" gameVersion="V.3.50.16" />')
+    (server / "RemoteWorldInfo.xml").write_text(
+        '<RemoteWorldInfo gameName="2026_06_29" gameVersion="V.3.50.16" />'
+    )
     info = scan_servers(tmp_path)[0]
     assert info.world_label == "2026_06_29"
     assert info.display_label == "2026_06_29 @ 10.0.0.2:26927"
