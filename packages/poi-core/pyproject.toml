@@ -3,6 +3,7 @@ name = "poi-core"
 version = "0.1.0"
 description = "Server discovery, parsing and indexing for 7 Days to Die saves"
 requires-python = ">=3.13"
+license = "MIT"
 
 [build-system]
 requires = ["hatchling"]

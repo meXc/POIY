@@ -17,9 +17,9 @@ uv workspace with two packages:
 
 ```
 pyproject.toml          # workspace root: dev group (pytest, black), config
-packages/poi-core/      # library + its tests
+packages/poi-core/      # library + its tests (including shared test fixtures)
 packages/poi-finder/    # GUI app + its tests
-example/SavesLocal/     # example server save fixture
+packages/conftest.py    # shared fixture paths for the test suite
 ```
 
 ## Install
@@ -36,9 +36,9 @@ workspace, so use `--all-packages`.)
 ## Run
 
 ```
-uv run poi-finder                                  # default root %APPDATA%\7DaysToDie\Saves
-uv run poi-finder --root example/SavesLocal        # browse the example fixture
-uv run poi-finder --root example/SavesLocal --list # print discovered servers and exit
+uv run poi-finder                                       # default root %APPDATA%\7DaysToDie\Saves
+uv run poi-finder --root <saves folder>                 # browse a custom saves root
+uv run poi-finder --root <saves folder> --list          # print discovered servers and exit
 ```
 
 In the app: pick a server, type a name search (case-insensitive substring),
@@ -65,7 +65,17 @@ coordinate, and use **Export CSV** to save the filtered rows
 ## Test and format
 
 ```
-uv run pytest            # tests run against the example fixture
+uv run pytest            # tests run against self-contained fixtures in packages/poi-core/tests/fixtures
 uv run black --check .   # formatting check
 uv run black .           # format
 ```
+
+The test fixtures under `packages/poi-core/tests/fixtures/` include a small
+extract of `Localization.csv` and the minimal save files needed by the unit
+tests (`hosts.txt`, `RemoteWorldInfo.xml`, `prefabs.xml`, `zones.json`,
+`spawnpoints.xml`, `map_info.xml`, `biomes.png`); no separate example save is
+required.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

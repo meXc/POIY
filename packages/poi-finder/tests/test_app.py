@@ -1,4 +1,4 @@
-"""Headless smoke test of the Tkinter app against the example fixture."""
+"""Headless smoke test of the Tkinter app against the test fixtures."""
 
 import csv
 import shutil
@@ -28,8 +28,6 @@ from poi_finder.app import (
     resolve_localization_path,
 )
 
-FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "example" / "SavesLocal"
-FIXTURE_LOCALIZATION = Path(__file__).resolve().parents[3] / "example" / "Localization.csv"
 CSV_FIXTURE = "Key,File,Type,UsedInMainMenu,NoTranslate,KeepLoaded,english\narmy_camp_07,POI,POIName,,x,x,Army Camp\n"
 
 
@@ -45,8 +43,8 @@ def root():
 
 
 @pytest.fixture()
-def app(root):
-    instance = PoiFinderApp(root, FIXTURE_ROOT)
+def app(root, fixture_saves_root):
+    instance = PoiFinderApp(root, fixture_saves_root)
     yield instance, root
 
 
@@ -170,13 +168,13 @@ def test_directory_selection_resolves_subpath(tmp_path):
     assert path == inner_csv
 
 
-def _localized_app(root):
-    return PoiFinderApp(root, FIXTURE_ROOT, FIXTURE_LOCALIZATION)
+def _localized_app(root, saves_root, localization):
+    return PoiFinderApp(root, saves_root, localization)
 
 
-def test_localized_search_and_display(root):
+def test_localized_search_and_display(root, fixture_saves_root, fixture_localization):
     clear_localization_cache()
-    instance = _localized_app(root)
+    instance = _localized_app(root, fixture_saves_root, fixture_localization)
     instance.server_list.selection_set(instance.server_list.get_children()[0])
     instance.on_server_select()
     assert instance.localization is not None
@@ -187,8 +185,8 @@ def test_localized_search_and_display(root):
     clear_localization_cache()
 
 
-def test_disabled_localization_keeps_raw_search(root):
-    instance = PoiFinderApp(root, FIXTURE_ROOT)
+def test_disabled_localization_keeps_raw_search(root, fixture_saves_root):
+    instance = PoiFinderApp(root, fixture_saves_root)
     assert instance.localization is None
     instance.server_list.selection_set(instance.server_list.get_children()[0])
     instance.on_server_select()
@@ -199,15 +197,14 @@ def test_disabled_localization_keeps_raw_search(root):
     assert all("camp" in r.name.lower() for r in instance.filtered)
 
 
-def test_cli_accepts_localization_flag(capsys):
+def test_cli_accepts_localization_flag(capsys, fixture_saves_root, fixture_localization):
     code = main(
-        ["--root", str(FIXTURE_ROOT), "--list", "--localization", str(FIXTURE_LOCALIZATION)]
+        ["--root", str(fixture_saves_root), "--list", "--localization", str(fixture_localization)]
     )
     assert code == 0
     assert "2026_06_29" in capsys.readouterr().out
 
 
-FIXTURE_SERVER = FIXTURE_ROOT / "91E3E5D969F86844BDFB8BFC950A350E"
 PREFABS_FIXTURE = '<prefabs><decoration name="test_poi" position="100,0,100" /></prefabs>'
 
 
@@ -216,14 +213,14 @@ def _select_first_server(app_instance):
     app_instance.on_server_select()
 
 
-def _tmp_server(tmp_path, with_biomes=False, with_map_info=True):
+def _tmp_server(tmp_path, fixture_server, with_biomes=False, with_map_info=True):
     world = tmp_path / "server1" / "World"
     world.mkdir(parents=True)
     (world / "prefabs.xml").write_text(PREFABS_FIXTURE, encoding="utf-8")
     if with_biomes:
-        shutil.copy(FIXTURE_SERVER / "World" / "biomes.png", world / "biomes.png")
+        shutil.copy(fixture_server / "World" / "biomes.png", world / "biomes.png")
     if with_map_info:
-        shutil.copy(FIXTURE_SERVER / "World" / "map_info.xml", world / "map_info.xml")
+        shutil.copy(fixture_server / "World" / "map_info.xml", world / "map_info.xml")
     return tmp_path
 
 
@@ -294,8 +291,8 @@ def test_clear_all_checks(app):
     assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
 
 
-def test_missing_biomes_shows_message(tmp_path, root):
-    root_dir = _tmp_server(tmp_path, with_biomes=False)
+def test_missing_biomes_shows_message(tmp_path, root, fixture_server):
+    root_dir = _tmp_server(tmp_path, fixture_server, with_biomes=False)
     app_instance = PoiFinderApp(root, root_dir)
     _select_first_server(app_instance)
     assert app_instance.map_panel.status.cget("text") == "no map available"
@@ -303,8 +300,8 @@ def test_missing_biomes_shows_message(tmp_path, root):
     assert app_instance.index is not None
 
 
-def test_missing_map_info_no_markers(tmp_path, root):
-    root_dir = _tmp_server(tmp_path, with_biomes=True, with_map_info=False)
+def test_missing_map_info_no_markers(tmp_path, root, fixture_server):
+    root_dir = _tmp_server(tmp_path, fixture_server, with_biomes=True, with_map_info=False)
     app_instance = PoiFinderApp(root, root_dir)
     _select_first_server(app_instance)
     assert app_instance.map_panel.status.cget("text") == "positions cannot be placed"
@@ -436,9 +433,9 @@ def test_prefab_label_next_to_marker(app):
     assert len(app_instance.map_panel.canvas.find_withtag("marker")) == 0
 
 
-def test_localized_label_used(root):
+def test_localized_label_used(root, fixture_saves_root, fixture_localization):
     clear_localization_cache()
-    instance = _localized_app(root)
+    instance = _localized_app(root, fixture_saves_root, fixture_localization)
     instance.server_list.selection_set(instance.server_list.get_children()[0])
     instance.on_server_select()
     instance.search_var.set("army_camp_07")
@@ -480,7 +477,7 @@ def make_nim(path: Path, names: list[str]) -> Path:
     return path
 
 
-def _block_test_server(tmp_path, monkeypatch, *, with_cache=True):
+def _block_test_server(tmp_path, monkeypatch, fixture_server, *, with_cache=True):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "empty_pf"))
     game = tmp_path / "game"
@@ -503,8 +500,8 @@ def _block_test_server(tmp_path, monkeypatch, *, with_cache=True):
     )
     (world / "zones.json").write_text("[]", encoding="utf-8")
     (world / "spawnpoints.xml").write_text("<spawnpoints />", encoding="utf-8")
-    shutil.copy(FIXTURE_SERVER / "World" / "biomes.png", world / "biomes.png")
-    shutil.copy(FIXTURE_SERVER / "World" / "map_info.xml", world / "map_info.xml")
+    shutil.copy(fixture_server / "World" / "biomes.png", world / "biomes.png")
+    shutil.copy(fixture_server / "World" / "map_info.xml", world / "map_info.xml")
     if with_cache:
         make_nim(
             prefabs_dir / "POIs" / "shop_01.blocks.nim",
@@ -518,15 +515,15 @@ def _block_test_server(tmp_path, monkeypatch, *, with_cache=True):
     return tmp_path / "saves", localization
 
 
-def test_block_dropdown_default_and_labels(root, tmp_path):
-    plain = PoiFinderApp(root, FIXTURE_ROOT)
+def test_block_dropdown_default_and_labels(root, tmp_path, fixture_saves_root):
+    plain = PoiFinderApp(root, fixture_saves_root)
     assert plain.block_var.get() == BLOCK_FILTER_ALL
     assert list(plain.block_combo["values"]) == [BLOCK_FILTER_ALL, *TARGET_BLOCKS]
 
     loc = tmp_path / "Localization.csv"
     loc.write_text(BLOCK_LOCALIZATION_CSV, encoding="utf-8")
     clear_localization_cache()
-    localized = PoiFinderApp(root, FIXTURE_ROOT, loc)
+    localized = PoiFinderApp(root, fixture_saves_root, loc)
     labels = list(localized.block_combo["values"])
     assert labels[0] == BLOCK_FILTER_ALL
     assert labels[1:] == [
@@ -541,8 +538,10 @@ def test_block_dropdown_default_and_labels(root, tmp_path):
     clear_localization_cache()
 
 
-def test_block_filter_combines_with_search_map_and_export(root, tmp_path, monkeypatch):
-    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+def test_block_filter_combines_with_search_map_and_export(
+    root, tmp_path, monkeypatch, fixture_server
+):
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch, fixture_server)
     clear_localization_cache()
     instance = PoiFinderApp(root, saves_root, localization)
     _select_first_server(instance)
@@ -575,10 +574,12 @@ def test_block_filter_combines_with_search_map_and_export(root, tmp_path, monkey
     clear_localization_cache()
 
 
-def test_block_filter_handles_cache_write_error(root, tmp_path, monkeypatch):
+def test_block_filter_handles_cache_write_error(root, tmp_path, monkeypatch, fixture_server):
     import poi_finder.app as app_module
 
-    saves_root, localization = _block_test_server(tmp_path, monkeypatch, with_cache=False)
+    saves_root, localization = _block_test_server(
+        tmp_path, monkeypatch, fixture_server, with_cache=False
+    )
     clear_localization_cache()
     instance = PoiFinderApp(root, saves_root, localization)
     _select_first_server(instance)
@@ -594,9 +595,9 @@ def test_block_filter_handles_cache_write_error(root, tmp_path, monkeypatch):
 
 
 def test_chance_column_shows_placeholder_percentage_and_blank_without_filter(
-    root, tmp_path, monkeypatch
+    root, tmp_path, monkeypatch, fixture_server
 ):
-    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch, fixture_server)
     game = localization.parent.parent
     (game / "Config" / "blockplaceholders.xml").write_text(
         '<blockplaceholders><placeholder name="cntVendingMachine2RandomLootHelper">'
@@ -646,8 +647,10 @@ def test_chance_column_shows_placeholder_percentage_and_blank_without_filter(
     clear_localization_cache()
 
 
-def test_only_100_percent_checkbox_filters_vending_results(root, tmp_path, monkeypatch):
-    saves_root, localization = _block_test_server(tmp_path, monkeypatch)
+def test_only_100_percent_checkbox_filters_vending_results(
+    root, tmp_path, monkeypatch, fixture_server
+):
+    saves_root, localization = _block_test_server(tmp_path, monkeypatch, fixture_server)
     game = localization.parent.parent
     (game / "Config" / "blockplaceholders.xml").write_text(
         "<blockplaceholders>"

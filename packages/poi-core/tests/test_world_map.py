@@ -1,19 +1,10 @@
 """Tests for reading HeightMapSize from map_info.xml."""
 
-from pathlib import Path
-
 from poi_core.world_map import read_heightmap_size
 
-FIXTURE_SERVER = (
-    Path(__file__).resolve().parents[3]
-    / "example"
-    / "SavesLocal"
-    / "91E3E5D969F86844BDFB8BFC950A350E"
-)
 
-
-def test_fixture_heightmap_size():
-    assert read_heightmap_size(FIXTURE_SERVER) == (10240.0, 10240.0)
+def test_fixture_heightmap_size(fixture_server):
+    assert read_heightmap_size(fixture_server) == (10240.0, 10240.0)
 
 
 def test_missing_file(tmp_path):

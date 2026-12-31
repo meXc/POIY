@@ -3,6 +3,7 @@ name = "poi-finder-workspace"
 version = "0.1.0"
 description = "uv workspace for the 7 Days to Die POI Finder"
 requires-python = ">=3.13"
+license = "MIT"
 
 [tool.uv.workspace]
 members = ["packages/poi-core", "packages/poi-finder"]

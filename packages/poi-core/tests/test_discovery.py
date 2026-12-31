@@ -1,19 +1,15 @@
-"""Tests for server discovery using the example fixture."""
-
-from pathlib import Path
+"""Tests for server discovery using the test fixtures."""
 
 from poi_core.discovery import default_root, read_address, read_world_label, scan_servers
 
-FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "example" / "SavesLocal"
 
-
-def test_scan_finds_fixture_server():
-    servers = scan_servers(FIXTURE_ROOT)
+def test_scan_finds_fixture_server(fixture_saves_root):
+    servers = scan_servers(fixture_saves_root)
     assert [s.folder_name for s in servers] == ["91E3E5D969F86844BDFB8BFC950A350E"]
 
 
-def test_full_label_from_hosts_and_remote_world_info():
-    server = scan_servers(FIXTURE_ROOT)[0]
+def test_full_label_from_hosts_and_remote_world_info(fixture_saves_root):
+    server = scan_servers(fixture_saves_root)[0]
     assert server.address == "157.90.181.56:26928"
     assert server.world_label == "spielundspass (2026_06_29)"
     assert server.display_label == "spielundspass (2026_06_29) @ 157.90.181.56:26928"

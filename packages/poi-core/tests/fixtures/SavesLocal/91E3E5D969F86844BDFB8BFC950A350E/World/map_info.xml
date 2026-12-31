@@ -1,0 +1,28 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<MapInfo>
+  <property name="SchemaVersion" value="1" />
+  <property name="Scale" value="1" />
+  <property name="HeightMapSize" value="10240,10240" />
+  <property name="Modes" value="Survival,SurvivalSP,SurvivalMP,Creative" />
+  <property name="FixedWaterLevel" value="false" />
+  <property name="RandomGeneratedWorld" value="true" />
+  <property name="GameVersion" value="V.3.0.252" />
+  <property name="Seed" value="-265327979" />
+  <property class="Generation">
+    <property name="Seed" value="spielundspaß" />
+    <property name="Towns" value="Default" />
+    <property name="Wilderness" value="Few" />
+    <property name="Lakes" value="Few" />
+    <property name="Rivers" value="Few" />
+    <property name="Cracks" value="Few" />
+    <property name="Craters" value="None" />
+    <property name="Plains" value="7" />
+    <property name="Hills" value="4" />
+    <property name="Mountains" value="2" />
+    <property name="Forest" value="45" />
+    <property name="BurntForest" value="18" />
+    <property name="Desert" value="18" />
+    <property name="Snow" value="17" />
+    <property name="Wasteland" value="26" />
+  </property>
+</MapInfo>

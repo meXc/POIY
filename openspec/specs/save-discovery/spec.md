@@ -22,7 +22,7 @@ The system SHALL scan the saves root directory and list every immediate subfolde
 - **THEN** the system reports an empty server list without crashing
 
 ### Requirement: Configurable saves root
-The system SHALL default the saves root to `%APPDATA%\7DaysToDie\SavesLocal` on Windows and SHALL let the user select a different root folder (such as the `example/SavesLocal` fixture) without restarting the application.
+The system SHALL default the saves root to `%APPDATA%\7DaysToDie\SavesLocal` on Windows and SHALL let the user select a different root folder without restarting the application.
 
 #### Scenario: Default root used
 - **WHEN** the application starts and the user has not changed the root

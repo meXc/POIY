@@ -1,7 +1,6 @@
 """Headless tests for filter logic, coordinate format, and CSV export."""
 
 import csv
-from pathlib import Path
 
 import pytest
 
@@ -10,9 +9,6 @@ from poi_core.index import build_index, clear_cache
 from poi_finder.coordinates import format_coord
 from poi_finder.export import write_csv
 from poi_finder.filtering import display_name, filter_records
-
-FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "example" / "SavesLocal"
-FIXTURE_SERVER = FIXTURE_ROOT / "91E3E5D969F86844BDFB8BFC950A350E"
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +19,8 @@ def _clean_cache():
 
 
 @pytest.fixture(scope="module")
-def fixture_records():
-    return build_index(FIXTURE_SERVER).records
+def fixture_records(fixture_server):
+    return build_index(fixture_server).records
 
 
 def test_army_search_matches_prefabs(fixture_records):

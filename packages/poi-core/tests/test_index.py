@@ -1,12 +1,9 @@
 """Tests for the per-server index cache and error tolerance."""
 
-from pathlib import Path
-
 import pytest
 
 from poi_core.index import FileError, build_index, clear_cache
-
-from test_parsers import FIXTURE_WORLD, copy_world_files
+from helpers import copy_world_files
 
 
 @pytest.fixture(autouse=True)
@@ -16,9 +13,9 @@ def _clean_cache():
     clear_cache()
 
 
-def test_cache_reused(tmp_path):
+def test_cache_reused(fixture_server, tmp_path):
     server = tmp_path / "SERVER"
-    copy_world_files(server)
+    copy_world_files(fixture_server / "World", server)
     first = build_index(server)
     assert first.parsed_files == ("prefabs.xml", "zones.json", "spawnpoints.xml")
     assert first.cache_hits == ()
@@ -28,9 +25,9 @@ def test_cache_reused(tmp_path):
     assert len(second.records) == len(first.records)
 
 
-def test_cache_rebuilt_on_change(tmp_path):
+def test_cache_rebuilt_on_change(fixture_server, tmp_path):
     server = tmp_path / "SERVER"
-    world = copy_world_files(server)
+    world = copy_world_files(fixture_server / "World", server)
     before = build_index(server)
     (world / "prefabs.xml").write_text(
         (world / "prefabs.xml")
@@ -49,9 +46,9 @@ def test_cache_rebuilt_on_change(tmp_path):
     assert "new_poi" in names
 
 
-def test_missing_prefabs_reported(tmp_path):
+def test_missing_prefabs_reported(fixture_server, tmp_path):
     server = tmp_path / "SERVER"
-    world = copy_world_files(server)
+    world = copy_world_files(fixture_server / "World", server)
     (world / "prefabs.xml").unlink()
     index = build_index(server)
     assert FileError("prefabs.xml", "missing") in index.errors
@@ -61,9 +58,9 @@ def test_missing_prefabs_reported(tmp_path):
     assert not any(r.category == "prefab" for r in index.records)
 
 
-def test_malformed_zones_reported(tmp_path):
+def test_malformed_zones_reported(fixture_server, tmp_path):
     server = tmp_path / "SERVER"
-    world = copy_world_files(server)
+    world = copy_world_files(fixture_server / "World", server)
     (world / "zones.json").write_text("not json at all", encoding="utf-8")
     index = build_index(server)
     assert FileError("zones.json", "malformed") in index.errors
@@ -72,9 +69,8 @@ def test_malformed_zones_reported(tmp_path):
     assert len(spawns) == 12
 
 
-def test_index_on_fixture_server_matches_world_files():
-    server = FIXTURE_WORLD.parent
-    index = build_index(server)
+def test_index_on_fixture_server_matches_world_files(fixture_server):
+    index = build_index(fixture_server)
     assert index.errors == ()
     counts = {
         c: sum(1 for r in index.records if r.category == c) for c in ("prefab", "city", "spawn")
