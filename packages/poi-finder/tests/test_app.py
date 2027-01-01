@@ -1,6 +1,7 @@
 """Headless smoke test of the Tkinter app against the test fixtures."""
 
 import csv
+import json
 import shutil
 from types import SimpleNamespace
 
@@ -17,7 +18,16 @@ from poi_core.blocks import (
     default_block_cache_path,
 )
 from poi_core.localization import clear_localization_cache, default_localization_path
-from poi_finder.map_view import CANVAS_SIZE, map_pixel
+from poi_core.previews import clear_preview_cache
+from poi_finder.map_view import (
+    CANVAS_SIZE,
+    LEGEND_TEXT,
+    NO_PREVIEW_MESSAGE,
+    PREVIEW_MAX_SIZE,
+    SELECTED_OUTLINE,
+    SELECTED_OUTLINE_WIDTH,
+    map_pixel,
+)
 from poi_finder.app import (
     BLOCK_FILTER_ALL,
     DISABLED_MESSAGE,
@@ -715,3 +725,190 @@ def test_only_100_percent_checkbox_filters_vending_results(
     instance.refilter()
     assert {r.name for r in instance.filtered} == {"shop_01", "shop_03"}
     clear_localization_cache()
+
+
+def _make_jpeg(path: Path, color: str = "red", size: tuple[int, int] = (64, 32)) -> Path:
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path, "JPEG")
+    return path
+
+
+def _preview_scenario_app(root, tmp_path, fixture_server, *, with_images=True):
+    game = tmp_path / "game"
+    localization = game / "Data" / "Config" / "Localization.csv"
+    localization.parent.mkdir(parents=True)
+    localization.write_text(CSV_FIXTURE, encoding="utf-8")
+    pois = game / "Data" / "Prefabs" / "POIs"
+    pois.mkdir(parents=True)
+    if with_images:
+        _make_jpeg(pois / "factory_01.jpg", "red", (64, 32))
+        _make_jpeg(pois / "Factory_02.JPG", "blue", (48, 48))
+
+    world = tmp_path / "saves" / "server1" / "World"
+    world.mkdir(parents=True)
+    (world / "prefabs.xml").write_text(
+        "<prefabs>"
+        '<decoration name="factory_01" position="100,0,100" />'
+        '<decoration name="factory_02" position="200,0,200" />'
+        "</prefabs>",
+        encoding="utf-8",
+    )
+    (world / "zones.json").write_text(
+        json.dumps(
+            [
+                {
+                    "Name": "Rostock",
+                    "Active": True,
+                    "Corner1": {"x": 1404, "y": 0, "z": 4707},
+                    "Corner2": {"x": 2143, "y": 0, "z": 4022},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (world / "spawnpoints.xml").write_text(
+        '<spawnpoints><spawnpoint position="0,0,0" /></spawnpoints>', encoding="utf-8"
+    )
+    shutil.copy(fixture_server / "World" / "biomes.png", world / "biomes.png")
+    shutil.copy(fixture_server / "World" / "map_info.xml", world / "map_info.xml")
+
+    clear_localization_cache()
+    clear_preview_cache()
+    instance = PoiFinderApp(root, tmp_path / "saves", localization)
+    _select_first_server(instance)
+    return instance
+
+
+def _select_row(instance, name: str) -> None:
+    index = next(i for i, record in enumerate(instance.filtered) if record.name == name)
+    iid = str(index)
+    instance.results.selection_set(iid)
+    instance.on_row_select()
+    return instance.filtered[index]
+
+
+def test_preview_shown_for_selected_prefab_and_replaced(root, tmp_path, fixture_server):
+    instance = _preview_scenario_app(root, tmp_path, fixture_server)
+    panel = instance.map_panel
+    assert panel.preview_image is None
+    assert panel.preview.cget("text") == NO_PREVIEW_MESSAGE
+
+    _select_row(instance, "factory_01")
+    first = panel.preview_image
+    assert first is not None
+    assert panel.preview.cget("text") == ""
+    assert (first.width(), first.height()) == (64, 32)
+    assert max(first.width(), first.height()) <= PREVIEW_MAX_SIZE
+
+    _select_row(instance, "factory_02")  # uppercase .JPG on disk
+    assert panel.preview_image is not None
+    assert panel.preview_image is not first
+    assert panel.preview.cget("text") == ""
+
+
+def test_preview_clears_for_missing_corrupt_and_non_prefab(root, tmp_path, fixture_server):
+    instance = _preview_scenario_app(root, tmp_path, fixture_server)
+    panel = instance.map_panel
+    _select_row(instance, "factory_01")
+    assert panel.preview_image is not None
+
+    _select_row(instance, "Rostock")
+    assert panel.preview_image is None
+    assert panel.preview.cget("text") == NO_PREVIEW_MESSAGE
+    _select_row(instance, "spawnpoint")
+    assert panel.preview_image is None
+
+    _select_row(instance, "factory_01")
+    (tmp_path / "game" / "Data" / "Prefabs" / "POIs" / "factory_01.jpg").write_bytes(b"bad jpeg")
+    instance._render_map()
+    assert panel.preview_image is None
+    assert panel.preview.cget("text") == NO_PREVIEW_MESSAGE
+    assert instance.filtered
+
+    no_game = _preview_scenario_app(root, tmp_path / "nogame", fixture_server, with_images=False)
+    _select_row(no_game, "factory_01")
+    assert no_game.map_panel.preview_image is None
+
+
+def test_preview_clears_when_filter_or_server_removes_selection(root, tmp_path, fixture_server):
+    instance = _preview_scenario_app(root, tmp_path, fixture_server)
+    _select_row(instance, "factory_01")
+    assert instance.map_panel.preview_image is not None
+
+    instance.search_var.set("factory_02")
+    assert instance.selected is None
+    assert instance.map_panel.preview_image is None
+    assert instance.map_panel.preview.cget("text") == NO_PREVIEW_MESSAGE
+
+    _select_row(instance, "factory_02")
+    assert instance.map_panel.preview_image is not None
+    instance.set_saves_root(tmp_path / "empty-saves")
+    assert instance.selected is None
+    assert instance.map_panel.preview_image is None
+
+
+def _marker_styles(canvas):
+    return [
+        (canvas.itemcget(i, "outline"), int(float(canvas.itemcget(i, "width"))))
+        for i in _canvas_items(canvas, "oval")
+    ]
+
+
+def test_selected_unchecked_row_has_distinct_outline_in_addition_to_checked(
+    root, tmp_path, fixture_server
+):
+    instance = _preview_scenario_app(root, tmp_path, fixture_server)
+    instance.search_var.set("factory")
+    checked_record = _select_row(instance, "factory_02")
+    instance.toggle_check(checked_record)
+    instance.results.selection_remove(instance.results.selection()[0])
+    instance.on_row_select()
+
+    canvas = instance.map_panel.canvas
+    assert len(_canvas_items(canvas, "oval")) == 1
+    assert _marker_styles(canvas) == [("black", 1)]
+
+    selected_record = _select_row(instance, "factory_01")
+    assert selected_record not in instance.checked
+    assert len(_marker_styles(canvas)) == 2
+    assert (SELECTED_OUTLINE, SELECTED_OUTLINE_WIDTH) in _marker_styles(canvas)
+    assert ("black", 1) in _marker_styles(canvas)
+    assert len(_canvas_items(canvas, "text")) == 2
+    assert SELECTED_OUTLINE in LEGEND_TEXT
+
+    instance.results.selection_remove(instance.results.selection()[0])
+    instance.on_row_select()
+    assert len(_marker_styles(canvas)) == 1
+    assert ("black", 1) in _marker_styles(canvas)
+
+
+def test_selected_checked_row_not_duplicated_and_city_highlight(root, tmp_path, fixture_server):
+    instance = _preview_scenario_app(root, tmp_path, fixture_server)
+    instance.search_var.set("factory_01")
+    record = _select_row(instance, "factory_01")
+    instance.toggle_check(record)
+    canvas = instance.map_panel.canvas
+    assert len(_marker_styles(canvas)) == 1
+    assert _marker_styles(canvas) == [(SELECTED_OUTLINE, SELECTED_OUTLINE_WIDTH)]
+    assert len(_canvas_items(canvas, "text")) == 1
+
+    instance.results.selection_remove(instance.results.selection()[0])
+    instance.on_row_select()
+    assert _marker_styles(canvas) == [("black", 1)]
+
+    instance.search_var.set("rostock")
+    city = _select_row(instance, "Rostock")
+    assert city not in instance.checked
+    rects = _canvas_items(canvas, "rectangle")
+    assert len(rects) == 1
+    assert canvas.itemcget(rects[0], "outline") == SELECTED_OUTLINE
+    assert int(float(canvas.itemcget(rects[0], "width"))) == SELECTED_OUTLINE_WIDTH
+    assert _marker_styles(canvas) == [(SELECTED_OUTLINE, SELECTED_OUTLINE_WIDTH)]
+    assert _label_texts(canvas) == ["Rostock"]
+
+    instance.toggle_check(city)
+    assert len(_canvas_items(canvas, "rectangle")) == 1
+    assert len(_canvas_items(canvas, "oval")) == 1
+    assert _label_texts(canvas) == ["Rostock"]

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Tkinter GUI to look up POIs from 7 Days to Die saves"
 requires-python = ">=3.13"
 license = "MIT"
-dependencies = ["poi-core"]
+dependencies = ["poi-core", "pillow"]
 
 [project.scripts]
 poi-finder = "poi_finder.app:main"

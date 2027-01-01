@@ -62,6 +62,15 @@ vending-machine filter is selected). Right-click a result row or press `Ctrl+C` 
 coordinate, and use **Export CSV** to save the filtered rows
 (`name,category,x,y,z`, without the Chance column).
 
+Selecting a result row highlights its marker on the map with a thicker yellow
+outline (and a slightly larger dot, or highlighted corner box for city zones),
+even when its checkbox is unchecked; checked rows keep their normal black
+outline. Below the map legend, the selected prefab's `.jpg` preview from the
+game's `Data/Prefabs/POIs` folder (matched case-insensitively via the same game
+root as the block index) is shown fitted into a 256×256 box while preserving its
+aspect ratio; city/spawn rows, missing game data, or unreadable images show
+`no preview`. Previews are decoded with Pillow and game files are only read.
+
 ## Test and format
 
 ```

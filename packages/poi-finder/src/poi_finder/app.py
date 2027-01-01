@@ -15,6 +15,7 @@ from poi_core.blocks import (
 from poi_core.discovery import default_root, scan_servers
 from poi_core.index import build_index
 from poi_core.localization import default_localization_path, load_localization
+from poi_core.previews import resolve_preview
 from poi_finder.coordinates import format_coord
 from poi_finder.export import write_csv
 from poi_finder.filtering import display_name, filter_records
@@ -82,6 +83,7 @@ class PoiFinderApp:
         self.block_var = tk.StringVar(value=BLOCK_FILTER_ALL)
         self.only_100_var = tk.BooleanVar(value=False)
         self.checked: set = set()
+        self.selected = None
 
         server_frame = ttk.Frame(tk_root)
         server_frame.pack(side="left", fill="y", padx=8, pady=8)
@@ -147,6 +149,7 @@ class PoiFinderApp:
             self.results.heading(column, text="✓" if column == "sel" else column)
             self.results.column(column, width=widths[column], stretch=column != "sel")
         self.results.pack(side="left", fill="both", expand=True)
+        self.results.bind("<<TreeviewSelect>>", lambda event: self.on_row_select())
         self.results.bind("<Button-3>", self.on_right_click)
         self.results.bind("<Button-1>", self.on_checkbox_click)
         self.results.bind("<space>", self.toggle_selected)
@@ -235,6 +238,7 @@ class PoiFinderApp:
         self.index = None
         self.filtered = []
         self.checked.clear()
+        self.selected = None
         self.map_panel.set_server(None)
         self._populate_results()
 
@@ -248,6 +252,7 @@ class PoiFinderApp:
         suffix = f" ({issues} file issues)" if issues else ""
         self.count_label.config(text=f"{len(self.index.records)} POIs{suffix}")
         self.checked.clear()
+        self.selected = None
         self.map_panel.set_server(server.path)
         self.refilter()
 
@@ -300,6 +305,25 @@ class PoiFinderApp:
                     format_game_coords(record.x, record.z),
                 ),
             )
+        self._sync_selection()
+
+    def _sync_selection(self) -> None:
+        """Keep the selected record (and its Treeview row) valid after refiltering."""
+        if self.selected is not None and self.selected in self.filtered:
+            iid = str(self.filtered.index(self.selected))
+            self.results.selection_set(iid)
+        else:
+            self.selected = None
+
+    def on_row_select(self) -> None:
+        """Track the selected result row and refresh the map highlight and preview."""
+        selection = self.results.selection()
+        if selection:
+            index = int(selection[0])
+            self.selected = self.filtered[index] if index < len(self.filtered) else None
+        else:
+            self.selected = None
+        self._render_map()
 
     def on_checkbox_click(self, event) -> None:
         """Toggle the box when the click lands on the sel column; rows keep working."""
@@ -341,9 +365,16 @@ class PoiFinderApp:
         values[0] = CHECKED_GLYPH if record in self.checked else UNCHECKED_GLYPH
         self.results.item(iid, values=values)
 
+    def _update_preview(self) -> None:
+        path = None
+        if self.selected is not None and self.selected.category == "prefab":
+            path = resolve_preview(self.selected.name, self.localization_path)
+        self.map_panel.set_preview(path)
+
     def _render_map(self) -> None:
         names = {r: display_name(r, self.localization) for r in self.filtered}
-        self.map_panel.render(self.filtered, self.checked, names)
+        self.map_panel.render(self.filtered, self.checked, names, selected=self.selected)
+        self._update_preview()
 
     def on_right_click(self, event) -> None:
         row = self.results.identify_row(event.y)
