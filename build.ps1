@@ -7,6 +7,8 @@ if (-not (Test-Path "packages/poi-finder/src/poi_finder/app.py")) {
 uv run pyinstaller --onefile --name POIFinder --noconfirm --distpath dist `
     --paths packages/poi-finder/src --paths packages/poi-core/src `
     --hidden-import poi_core `
+    --hidden-import PIL.ImageTk `
+    --hidden-import PIL._tkinter_finder `
     packages/poi-finder/src/poi_finder/app.py
 if ($LASTEXITCODE -eq 0) {
     Write-Host "Built dist/POIFinder.exe (unsigned; antivirus may flag one-file exes)."
