@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from poi_core import blocks
+from poi_core import blocks, paths
 from poi_core.blocks import (
     BLOCK_PREFIX_STRUCT,
     HEADER_STRUCT,
@@ -196,6 +196,7 @@ def test_corrupt_cache_and_sidecar_are_rebuilt(tmp_path):
 
 
 def test_prefab_source_resolution_and_read_only_saves(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "programfiles"))
     default_prefabs = tmp_path / "programfiles" / blocks.GAME_SUBPATH / "Data" / "Prefabs"
@@ -337,3 +338,65 @@ def test_default_game_root_resolves_placeholders(tmp_path, monkeypatch):
     assert blocks.default_blockplaceholders_path(localization) == xml
     cache = build_block_cache(default_prefabs_dir(localization), localization_path=localization)
     assert cache["cntVendingMachine2"] == {"shop.blocks.nim": pytest.approx(100 / 3)}
+
+
+def _linux_home(monkeypatch, tmp_path, xdg=None):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    if xdg is None:
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    else:
+        monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    return tmp_path
+
+
+def test_linux_default_game_dir_prefers_snap_then_xdg(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    xdg = tmp_path / "xdg-data"
+    game = "7 Days To Die"
+    snap = home / f"snap/steam/common/.local/share/Steam/steamapps/common/{game}"
+    xdg_game = xdg / f"Steam/steamapps/common/{game}"
+    steam_link = home / f".steam/steam/steamapps/common/{game}"
+    flatpak = home / f".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/{game}"
+    for root in (snap, xdg_game, steam_link, flatpak):
+        (root / "Data").mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+
+    assert blocks.default_game_dir() == snap
+    (snap / "Data").rmdir()
+    assert blocks.default_game_dir() == xdg_game
+    (xdg_game / "Data").rmdir()
+    assert blocks.default_game_dir() == steam_link
+    (steam_link / "Data").rmdir()
+    assert blocks.default_game_dir() == flatpak
+
+
+def test_linux_game_dir_requires_data_subfolder(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    snap = home / "snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die"
+    snap.mkdir(parents=True)
+    assert blocks.default_game_dir() is None
+    assert default_prefabs_dir() is None
+
+    xdg_game = home / ".local/share/Steam/steamapps/common/7 Days To Die"
+    (xdg_game / "Data").mkdir(parents=True)
+    assert blocks.default_game_dir() == xdg_game
+
+
+def test_linux_prefabs_and_placeholders_from_snap_game(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    game = home / "snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die"
+    prefabs = game / "Data" / "Prefabs"
+    make_blocks_nim(prefabs / "POIs" / "snap_shop.blocks.nim", ["cntVendingMachine"])
+    xml = game / "Data" / "Config" / "blockplaceholders.xml"
+    xml.parent.mkdir(parents=True)
+    xml.write_text(PLACEHOLDERS_XML, encoding="utf-8")
+
+    assert blocks.default_game_dir() == game
+    assert default_prefabs_dir() == prefabs
+    assert blocks.default_blockplaceholders_path() == xml
+
+    selected = game / "Data" / "Config" / "Localization.csv"
+    selected.write_text("", encoding="utf-8")
+    cache = build_block_cache(default_prefabs_dir(), localization_path=selected)
+    assert cache == {"cntVendingMachine": {"POIs/snap_shop.blocks.nim": 100.0}}

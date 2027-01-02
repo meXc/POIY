@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from poi_core import paths
 from poi_core.localization import (
     clear_localization_cache,
     default_localization_path,
@@ -33,6 +34,7 @@ def _write_csv(tmp_path: Path) -> Path:
 
 
 def test_default_path_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     steam_default = (
         tmp_path / "Steam" / "steamapps" / "common" / "7 Days To Die" / "Data" / "Config"
@@ -46,11 +48,13 @@ def test_default_path_found(tmp_path, monkeypatch):
 
 
 def test_default_path_missing_env(monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.delenv("ProgramFiles(x86)", raising=False)
     assert default_localization_path() is None
 
 
 def test_default_path_env_set_but_file_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     resolved = default_localization_path()
     assert resolved is not None
@@ -116,3 +120,40 @@ def test_cache_refreshed_on_modification(tmp_path):
     refreshed = load_localization(csv_path)
     assert not refreshed.from_cache
     assert refreshed.mapping["ruin_ruins"] == "Ruins"
+
+
+def _linux_csv(tmp_path, game_dir: Path) -> Path:
+    csv_path = game_dir / "Data" / "Config" / "Localization.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path.write_text(CSV_FIXTURE, encoding="utf-8")
+    return csv_path
+
+
+def test_linux_default_path_prefers_snap_steam(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    snap = _linux_csv(
+        tmp_path,
+        tmp_path / "snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die",
+    )
+    xdg = _linux_csv(tmp_path, tmp_path / ".local/share/Steam/steamapps/common/7 Days To Die")
+    assert default_localization_path() == snap
+    snap.unlink()
+    assert default_localization_path() == xdg
+
+
+def test_linux_default_path_respects_xdg_data_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    xdg = tmp_path / "xdg-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    csv_path = _linux_csv(tmp_path, xdg / "Steam/steamapps/common/7 Days To Die")
+    assert default_localization_path() == csv_path
+
+
+def test_linux_default_path_missing_returns_none(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert default_localization_path() is None

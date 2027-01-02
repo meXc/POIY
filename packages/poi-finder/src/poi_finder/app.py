@@ -419,7 +419,10 @@ def main(argv: list[str] | None = None) -> int:
         "--root",
         type=Path,
         default=None,
-        help="saves root (default %%APPDATA%%\\7DaysToDie\\SavesLocal)",
+        help=(
+            "saves root (default: first existing Linux snap/XDG/Flatpak "
+            "7DaysToDie/SavesLocal, or %%APPDATA%%\\7DaysToDie\\SavesLocal on Windows)"
+        ),
     )
     parser.add_argument(
         "--list",
@@ -430,7 +433,10 @@ def main(argv: list[str] | None = None) -> int:
         "--localization",
         type=Path,
         default=None,
-        help="Localization.csv path (default ProgramFiles(x86) Steam path)",
+        help=(
+            "Localization.csv path (default: Linux snap/XDG/Flatpak Steam game folder, "
+            "or ProgramFiles(x86) Steam path on Windows)"
+        ),
     )
     args = parser.parse_args(argv)
     root_path = args.root if args.root else default_root()

@@ -1,5 +1,6 @@
 """Tests for server discovery using the test fixtures."""
 
+from poi_core import paths
 from poi_core.discovery import default_root, read_address, read_world_label, scan_servers
 
 
@@ -95,5 +96,69 @@ def test_malformed_remote_world_info_falls_back_to_folder_name(tmp_path):
 
 
 def test_default_root_resolves_to_appdata(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert default_root() == tmp_path / "7DaysToDie" / "SavesLocal"
+
+
+def _linux_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    return tmp_path
+
+
+def test_linux_default_root_prefers_snap_steam(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    snap = home / "snap/steam/common/.local/share/7DaysToDie/SavesLocal"
+    xdg = home / ".local/share/7DaysToDie/SavesLocal"
+    snap.mkdir(parents=True)
+    xdg.mkdir(parents=True)
+    assert default_root() == snap
+
+
+def test_linux_default_root_falls_back_to_xdg(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    xdg = home / ".local/share/7DaysToDie/SavesLocal"
+    xdg.mkdir(parents=True)
+    assert default_root() == xdg
+
+
+def test_linux_default_root_respects_xdg_data_home(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    custom = tmp_path / "custom-data"
+    xdg = custom / "7DaysToDie/SavesLocal"
+    xdg.mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(custom))
+    assert default_root() == xdg
+
+
+def test_linux_default_root_falls_back_to_flatpak(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    flatpak = home / ".var/app/com.valvesoftware.Steam/data/7DaysToDie/SavesLocal"
+    flatpak.mkdir(parents=True)
+    assert default_root() == flatpak
+
+
+def test_linux_default_root_fallback_when_no_candidate_exists(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    assert default_root() == home / "snap/steam/common/.local/share/7DaysToDie/SavesLocal"
+    assert scan_servers(default_root()) == []
+
+
+def test_linux_default_root_ignores_wine_appdata(monkeypatch, tmp_path):
+    home = _linux_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "wine-appdata"))
+    snap = home / "snap/steam/common/.local/share/7DaysToDie/SavesLocal"
+    snap.mkdir(parents=True)
+    assert default_root() == snap
+
+
+def test_explicit_root_overrides_linux_discovery(monkeypatch, tmp_path, fixture_saves_root):
+    home = _linux_home(monkeypatch, tmp_path)
+    snap = home / "snap/steam/common/.local/share/7DaysToDie/SavesLocal"
+    snap.mkdir(parents=True)
+    assert default_root() == snap
+    assert [s.folder_name for s in scan_servers(fixture_saves_root)] == [
+        "91E3E5D969F86844BDFB8BFC950A350E"
+    ]

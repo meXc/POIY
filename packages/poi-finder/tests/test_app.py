@@ -11,6 +11,7 @@ tk = pytest.importorskip("tkinter")
 
 from pathlib import Path
 
+from poi_core import paths
 from poi_core.blocks import (
     BLOCK_PREFIX_STRUCT,
     HEADER_STRUCT,
@@ -126,6 +127,7 @@ def test_empty_root_message(app):
 
 
 def test_default_found_skips_prompt(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     steam = tmp_path / "Steam" / "steamapps" / "common" / "7 Days To Die" / "Data" / "Config"
     steam.mkdir(parents=True)
@@ -211,6 +213,55 @@ def test_cli_accepts_localization_flag(capsys, fixture_saves_root, fixture_local
     code = main(
         ["--root", str(fixture_saves_root), "--list", "--localization", str(fixture_localization)]
     )
+    assert code == 0
+    assert "2026_06_29" in capsys.readouterr().out
+
+
+def test_linux_default_found_skips_prompt(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    default_csv = (
+        tmp_path
+        / "snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die"
+        / "Data/Config/Localization.csv"
+    )
+    default_csv.parent.mkdir(parents=True)
+    default_csv.write_text(CSV_FIXTURE, encoding="utf-8")
+    asked = []
+    path = resolve_localization_path(
+        default_localization_path(),
+        lambda message: asked.append(message) and "",
+        lambda message: None,
+    )
+    assert path == default_csv
+    assert asked == []
+
+
+def test_linux_default_missing_prompts_and_cancel_disables(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert default_localization_path() is None
+    asked = []
+    notices = []
+    path = resolve_localization_path(
+        default_localization_path(),
+        lambda message: asked.append(message) and "",
+        lambda message: notices.append(message),
+    )
+    assert path is None
+    assert asked == [PROMPT_MESSAGE]
+    assert notices == [DISABLED_MESSAGE]
+
+
+def test_cli_root_overrides_linux_discovery(capsys, fixture_saves_root, tmp_path, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    snap_saves = tmp_path / "snap/steam/common/.local/share/7DaysToDie/SavesLocal"
+    snap_saves.mkdir(parents=True)
+    code = main(["--root", str(fixture_saves_root), "--list"])
     assert code == 0
     assert "2026_06_29" in capsys.readouterr().out
 

@@ -2,19 +2,20 @@
 
 import csv
 import dataclasses
-import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from poi_core.paths import default_game_dirs, first_existing_file, is_linux
 
 CONFIG_SUBPATH = Path("Data") / "Config" / "Localization.csv"
 
 
 def default_localization_path() -> Path | None:
-    """Default Localization.csv under ProgramFiles(x86) Steam; None if env is missing."""
-    base = os.environ.get("ProgramFiles(x86)")
-    if not base:
-        return None
-    return Path(base) / "Steam" / "steamapps" / "common" / "7 Days To Die" / CONFIG_SUBPATH
+    """Default Localization.csv from platform Steam candidates, or None when unavailable."""
+    candidates = [game_dir / CONFIG_SUBPATH for game_dir in default_game_dirs()]
+    if is_linux():
+        return first_existing_file(candidates)
+    return candidates[0] if candidates else None
 
 
 @dataclass(frozen=True)

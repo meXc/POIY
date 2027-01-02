@@ -1,5 +1,6 @@
 """Tests for read-only prefab preview image lookup."""
 
+from poi_core import paths
 from poi_core.previews import clear_preview_cache, lookup_preview, resolve_preview
 
 
@@ -56,3 +57,33 @@ def test_lookup_is_read_only_and_refreshes_cache(tmp_path):
     image.write_bytes(b"jpeg")
     assert lookup_preview("factory_01", prefabs) == image
     assert {p.name for p in pois.iterdir()} == before | {"factory_01.jpg"}
+
+
+def test_resolve_preview_uses_linux_snap_game_root(monkeypatch, tmp_path):
+    clear_preview_cache()
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    pois = (
+        tmp_path
+        / "snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die"
+        / "Data/Prefabs/POIs"
+    )
+    pois.mkdir(parents=True)
+    image = pois / "Factory_01.JPG"
+    image.write_bytes(b"jpeg")
+
+    assert resolve_preview("factory_01") == image
+
+
+def test_resolve_preview_falls_back_to_linux_xdg_game_root(monkeypatch, tmp_path):
+    clear_preview_cache()
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    pois = tmp_path / ".local/share/Steam/steamapps/common/7 Days To Die/Data/Prefabs/POIs"
+    pois.mkdir(parents=True)
+    image = pois / "factory_01.jpg"
+    image.write_bytes(b"jpeg")
+
+    assert resolve_preview("factory_01") == image

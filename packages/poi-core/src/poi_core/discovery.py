@@ -1,9 +1,10 @@
 """Server save folder discovery and labeling."""
 
-import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+
+from poi_core.paths import default_saves_roots, first_existing_dir
 
 WORLD_DIR = "World"
 POI_FILES = ("prefabs.xml", "zones.json", "spawnpoints.xml")
@@ -83,8 +84,6 @@ def scan_servers(root: Path) -> list[ServerInfo]:
 
 
 def default_root() -> Path | None:
-    """Default saves root %APPDATA%\\7DaysToDie\\Saves, None when APPDATA is absent."""
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
-        return None
-    return Path(appdata) / "7DaysToDie" / "SavesLocal"
+    """Platform default saves root: first existing Linux candidate, else Windows APPDATA path."""
+    candidates = default_saves_roots()
+    return first_existing_dir(candidates) or (candidates[0] if candidates else None)

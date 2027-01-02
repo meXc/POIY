@@ -36,10 +36,31 @@ workspace, so use `--all-packages`.)
 ## Run
 
 ```
-uv run poi-finder                                       # default root %APPDATA%\7DaysToDie\Saves
+uv run poi-finder                                       # default saves root (see Linux/Windows defaults below)
 uv run poi-finder --root <saves folder>                 # browse a custom saves root
 uv run poi-finder --root <saves folder> --list          # print discovered servers and exit
+uv run poi-finder --localization <Localization.csv>     # override the default game data path
 ```
+
+### Default paths
+
+On Windows, saves come from `%APPDATA%\7DaysToDie\SavesLocal` and game data
+(`Localization.csv`, `Data/Prefabs`, `Data/Config/blockplaceholders.xml`, POI
+previews) from `%ProgramFiles(x86)%\Steam\steamapps\common\7 Days To Die`.
+
+On Linux, the first existing folder in each ordered list is used:
+
+- Saves: `~/snap/steam/common/.local/share/7DaysToDie/SavesLocal`,
+  `$XDG_DATA_HOME/7DaysToDie/SavesLocal` (or `~/.local/share/7DaysToDie/SavesLocal`),
+  `~/.var/app/com.valvesoftware.Steam/data/7DaysToDie/SavesLocal`
+  (falls back to the snap path when none exist).
+- Game data: `~/snap/steam/common/.local/share/Steam/steamapps/common/7 Days To Die`,
+  `$XDG_DATA_HOME/Steam/steamapps/common/7 Days To Die` (or
+  `~/.local/share/Steam/steamapps/common/7 Days To Die`),
+  `~/.steam/steam/steamapps/common/7 Days To Die`,
+  `~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/7 Days To Die`.
+
+`--root` and `--localization` always take precedence over these defaults.
 
 In the app: pick a server, type a name search (case-insensitive substring),
 toggle category checkboxes (prefab/city/spawn), and use the **Block** dropdown

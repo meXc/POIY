@@ -12,6 +12,8 @@ import tempfile
 from typing import Iterator, Sequence
 import xml.etree.ElementTree as ET
 
+from poi_core.paths import default_game_dirs, first_existing_dir, is_linux
+
 DEFAULT_BLOCKS_GLOB = "*.blocks.nim"
 BLOCK_SUFFIX = ".blocks.nim"
 BLOCK_ID_MASK = 0x7FF  # 11-bit mask (2047)
@@ -56,17 +58,15 @@ def default_block_cache_path() -> Path:
 
 
 def default_game_dir(localization_path: Path | None = None) -> Path | None:
-    """Locate the 7D2D game root from a selected Localization.csv or default Steam install."""
+    """Locate the 7D2D game root from a selected Localization.csv or platform default."""
     if localization_path is not None:
         candidate = Path(localization_path).parent.parent.parent
         if (candidate / "Data").is_dir():
             return candidate
-    base = os.environ.get("ProgramFiles(x86)")
-    if base:
-        candidate = Path(base) / GAME_SUBPATH
-        if candidate.is_dir():
-            return candidate
-    return None
+    candidates = default_game_dirs()
+    if is_linux():
+        candidates = [candidate for candidate in candidates if (candidate / "Data").is_dir()]
+    return first_existing_dir(candidates)
 
 
 def default_prefabs_dir(localization_path: Path | None = None) -> Path | None:
